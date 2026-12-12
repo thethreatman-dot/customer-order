@@ -1,0 +1,704 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0f5f2e"><title>Customer Orders</title>
+  <style>
+:root{--green:#15803d;--green-dark:#0f5f2e;--green-mid:#16a34a;--green-pale:#e8f6ed;--ink:#14231a;--muted:#5d6f64;--line:#e1ebe4;--canvas:#f2f6f3;--danger:#b91c1c;--warn:#b45309;--shadow-sm:0 1px 2px rgba(16,40,24,.06),0 6px 16px rgba(16,40,24,.06);--shadow:0 18px 40px rgba(16,40,24,.18)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(1200px 380px at 50% -120px,#d9efe0 0,transparent 70%),var(--canvas);color:var(--ink);font:14.5px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.app-shell{max-width:1080px;margin:auto;min-height:100vh;padding-bottom:110px}
+
+/* ---------- Top bar ---------- */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 14px 12px;background:linear-gradient(135deg,#0f5f2e 0%,#15803d 55%,#22a455 100%);color:#fff;box-shadow:0 6px 22px rgba(15,95,46,.28);border-radius:0 0 22px 22px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.brand>div{min-width:0}
+.brand strong{display:block;font-size:16.5px;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand small{display:block;color:rgba(255,255,255,.78);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-mark{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);color:#fff;font-weight:800;letter-spacing:.5px;backdrop-filter:blur(4px)}
+.topbar-actions{display:flex;gap:7px;align-items:center;flex:none}
+.topbar .btn-secondary{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.3)}
+.topbar .btn-primary{background:#fff;color:var(--green-dark)}
+.topbar .btn-primary:hover{background:#f0fdf4}
+.topbar .icon-btn{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);color:#fff}
+.topbar .btn,.topbar .icon-btn{height:38px}
+.view{padding:18px 14px}
+.view>*{animation:rise .35s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ---------- Loading ---------- */
+.loading{min-height:50vh;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;color:var(--muted);font-weight:600}
+.loading::before{content:"";width:38px;height:38px;border-radius:50%;border:4px solid #cfe6d6;border-top-color:var(--green);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------- Titles & buttons ---------- */
+.page-title{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:4px 0 16px;flex-wrap:wrap}
+.page-title h1{font-size:24px;line-height:1.15;margin:0;letter-spacing:-.3px}
+.page-title p{margin:4px 0 0;color:var(--muted);font-size:13.5px}
+.btn,.icon-btn,.bottom-nav button{border:0;font:inherit;cursor:pointer;transition:transform .12s ease,box-shadow .2s ease,background .2s ease}
+.btn:active,.icon-btn:active{transform:scale(.95)}
+.btn{padding:10px 16px;border-radius:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.btn-primary{background:linear-gradient(135deg,var(--green),var(--green-mid));color:#fff;box-shadow:0 6px 16px rgba(21,128,61,.28)}
+.btn-primary:hover{background:linear-gradient(135deg,var(--green-dark),var(--green))}
+.btn-secondary{background:#fff;color:var(--green-dark);border:1px solid #bfdcc8}
+.btn-danger{background:#fff;color:var(--danger);border:1px solid #f4c2c2}
+.btn-sm{padding:7px 12px;font-size:12.5px;border-radius:10px}
+.icon-btn{width:38px;height:38px;border-radius:12px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;font-size:16px}
+
+/* ---------- Metrics ---------- */
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;margin-bottom:18px}
+.metric{position:relative;overflow:hidden;background:#fff;padding:14px 14px 13px;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-sm)}
+.metric::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--green-mid)}
+.metric:nth-child(2)::before{background:#f59e0b}
+.metric:nth-child(3)::before{background:#0ea5e9}
+.metric:nth-child(4)::before{background:#8b5cf6}
+.metric:nth-child(5)::before{background:#16a34a}
+.metric:nth-child(6)::before{background:var(--danger)}
+.metric span{color:var(--muted);font-size:12px;font-weight:600}
+.metric strong{display:block;font-size:22px;margin-top:5px;letter-spacing:-.4px}
+.metric.outstanding strong{color:var(--danger)}
+
+/* ---------- Order cards ---------- */
+.order-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:13px}
+.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:var(--shadow-sm)}
+.order-card{display:flex;flex-direction:column;gap:11px;transition:transform .18s ease,box-shadow .2s ease}
+.order-card:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+.order-card-top,.amount-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.order-name{font-size:16px;font-weight:800;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.green-tick{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:99px;background:linear-gradient(135deg,#16a34a,#22c55e);color:#fff;font-size:11px;font-weight:900;box-shadow:0 2px 6px rgba(22,163,74,.4)}
+.edited-tag{font-size:10px;font-weight:700;text-transform:uppercase;padding:1px 7px;border-radius:7px;background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0}
+.order-meta{font-size:12.5px;color:var(--muted);margin-top:3px}
+.status{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.status.booked{background:#fef3c7;color:var(--warn)}
+.status.delivered{background:var(--green-pale);color:var(--green-dark)}
+.amount-row{border-top:1px dashed #d3e0d7;padding-top:10px}
+.amount-row small{display:block;color:var(--muted);font-size:11px}
+.amount-row b{font-size:15px}
+.negative{color:var(--danger)}
+.order-actions{display:flex;justify-content:space-between;align-items:center;border-top:1px dashed #d3e0d7;padding-top:10px}
+.action-icons{display:flex;gap:6px}
+.filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.filters input{flex:1;min-width:200px;border-radius:14px;padding:11px 14px;box-shadow:var(--shadow-sm)}
+
+/* ---------- Floating bottom nav ---------- */
+.bottom-nav{position:fixed;z-index:25;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:560px;margin:auto;height:66px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:24px;box-shadow:0 14px 36px rgba(16,40,24,.22);display:flex;align-items:center;justify-content:space-around;padding:0 6px}
+.bottom-nav button{flex:1;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;color:var(--muted);background:transparent;font-size:19px;border-radius:18px}
+.bottom-nav button span{font-size:10.5px;font-weight:700}
+.bottom-nav button.active{color:var(--green)}
+.bottom-nav button.active span{color:var(--green-dark)}
+.bottom-nav button.new-order,.bottom-nav button.new-order.active{flex:none;width:64px;height:64px;margin-top:-30px;border-radius:22px;color:#fff;background:linear-gradient(135deg,#0f5f2e,#22a455);box-shadow:0 12px 24px rgba(21,128,61,.45);border:4px solid var(--canvas)}
+.bottom-nav button.new-order span,.bottom-nav button.new-order.active span{color:#fff}
+
+/* ---------- Forms ---------- */
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.full{grid-column:1/-1}
+label{display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;color:#2d4035}
+input,select,textarea{width:100%;border:1.5px solid #cfdcd3;border-radius:12px;padding:11px 12px;background:#fff;color:var(--ink);font:inherit;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:0;border-color:var(--green);box-shadow:0 0 0 4px rgba(21,128,61,.14)}
+textarea{min-height:76px;resize:vertical}
+.toggle-pair,.mode-pills{display:grid;gap:9px;margin-bottom:11px}
+.toggle-pair{grid-template-columns:1fr 1fr}
+.mode-pills{grid-template-columns:repeat(3,1fr)}
+.toggle-btn,.mode-pill{border:1.5px solid #cfdcd3;background:#fff;border-radius:13px;padding:11px;font-weight:800;cursor:pointer;text-align:center;transition:all .15s}
+.toggle-btn.active,.mode-pill.active{background:linear-gradient(135deg,var(--green),var(--green-mid));color:#fff;border-color:var(--green);box-shadow:0 6px 14px rgba(21,128,61,.28)}
+.mode-box{background:#f6faf7;border:1px solid var(--line);border-radius:13px;padding:12px;margin-bottom:10px}
+.live-bar{background:linear-gradient(135deg,#0f5f2e,#198754);color:#fff;border-radius:14px;padding:13px 15px;display:flex;justify-content:space-between;align-items:center;margin-top:9px;box-shadow:0 8px 18px rgba(15,95,46,.25)}
+.form-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+
+/* ---------- Modal ---------- */
+.modal-backdrop{position:fixed;inset:0;z-index:40;background:rgba(10,24,16,.55);backdrop-filter:blur(3px);padding:14px;display:grid;place-items:center;animation:fade .2s ease}
+.modal{width:min(780px,100%);max-height:92vh;overflow:auto;background:#fff;border-radius:22px;box-shadow:var(--shadow);animation:pop .25s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes pop{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
+.modal-head{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--line);padding:14px 18px;display:flex;align-items:center;justify-content:space-between}
+.modal-head h2{font-size:18px;margin:0}
+.modal-body{padding:18px}
+.detail-hero{position:relative;overflow:hidden;background:linear-gradient(135deg,#0f5f2e,#22a455);color:#fff;padding:17px;border-radius:17px;margin-bottom:13px}
+.detail-hero::after{content:"";position:absolute;right:-30px;top:-40px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.12)}
+.detail-hero h2{margin:0;font-size:21px;display:flex;align-items:center;gap:7px}
+.detail-hero p{margin:4px 0 0;opacity:.9;font-size:13px}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:11px 0}
+.kv{border:1px solid var(--line);border-radius:13px;padding:10px;background:#fbfdfc}
+.kv span{display:block;color:var(--muted);font-size:11.5px}
+.kv b{display:block;margin-top:2px}
+.tabs{display:flex;gap:6px;margin:12px 0;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{background:#eef4f0;border:0;padding:8px 14px;cursor:pointer;color:var(--muted);font:inherit;font-weight:700;white-space:nowrap;border-radius:99px}
+.tabs button.active{color:#fff;background:var(--green)}
+
+/* ---------- Tables & misc ---------- */
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:15px;background:#fff;box-shadow:var(--shadow-sm)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}
+th{background:#f4f9f6;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+tbody tr:nth-child(even){background:#fbfdfc}
+tbody tr:hover{background:#f0f8f3}
+.notice{padding:11px 13px;background:var(--green-pale);border:1px solid #b8e3c7;border-radius:13px;color:#14532d;font-size:13px;margin-bottom:11px}
+.empty{padding:30px;text-align:center;color:var(--muted);background:#fff;border:2px dashed #b8c7bc;border-radius:16px}
+#toast{position:fixed;z-index:60;left:50%;bottom:104px;transform:translate(-50%,10px);background:#132a1d;color:#fff;padding:11px 18px;border-radius:14px;opacity:0;pointer-events:none;transition:all .25s;box-shadow:var(--shadow);max-width:90vw;text-align:center;font-weight:600}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- Mobile ---------- */
+@media(max-width:640px){
+  .brand small{display:none}
+  .topbar{padding-left:12px;padding-right:12px}
+  .topbar .btn .lbl{display:none}
+  .topbar .btn,.topbar .icon-btn{width:40px;height:40px;padding:0;font-size:16px;border-radius:13px}
+  .view{padding:16px 12px}
+  .form-grid,.order-list{grid-template-columns:1fr}
+  .modal-backdrop{align-items:end;padding:0}
+  .modal{width:100%;max-height:94vh;border-radius:24px 24px 0 0;animation:sheet .28s ease}
+  @keyframes sheet{from{transform:translateY(100%)}to{transform:none}}
+  .page-title h1{font-size:22px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+@media print{
+  body *{visibility:hidden!important}
+  #inv-print,#inv-print *{visibility:visible!important}
+  #inv-print{position:absolute;left:0;top:0;width:100%}
+  .modal-backdrop,.modal{position:static!important;display:block!important;overflow:visible!important;max-height:none!important;box-shadow:none!important;animation:none!important;background:none!important}
+  @page{size:A4;margin:12mm}
+}
+</style>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">CO</span>
+        <div>
+          <strong id="brand-name">Customer Orders</strong>
+          <small>Bookings, Payments &amp; Subsidy Invoices</small>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-secondary btn-sm" onclick="openQuickInvoiceModal()" aria-label="Invoice">🧾<span class="lbl">Invoice</span></button>
+        <button class="btn btn-secondary btn-sm" onclick="showView('settings')" aria-label="Settings">⚙<span class="lbl">Settings</span></button>
+        <button class="btn btn-primary btn-sm" onclick="startNewBooking()" aria-label="New booking">＋<span class="lbl">Booking</span></button>
+        <button class="icon-btn" onclick="refreshApp()" aria-label="Refresh">↻</button>
+      </div>
+    </header>
+    <main id="view" class="view"><div class="loading">Loading your orders…</div></main>
+    <nav class="bottom-nav" id="bottom-nav">
+      <button data-view="dashboard" class="active" onclick="showView('dashboard')">⌂<span>Home</span></button>
+      <button data-view="orders" onclick="showView('orders')">☰<span>List</span></button>
+      <button data-view="booking" class="new-order" onclick="startNewBooking()">＋<span>Book</span></button>
+      <button data-view="payments" onclick="showView('payments')">₹<span>Logs</span></button>
+      <button data-view="registries" onclick="showView('registries')">#<span>Sheets</span></button>
+    </nav>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast"></div>
+  <script>
+const state = { data: null, view: 'dashboard', filter: 'all', search: '', selected: null, detailTab: 'summary', bookingDraft: null, registries: null, regTab: 'plate', payLogs: [] };
+const $ = (id) => document.getElementById(id);
+const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+async function askLogin() {
+  for (;;) {
+    const p = prompt('Enter app password');
+    if (p === null) throw new Error('Login cancelled');
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p }) });
+    if (r.ok) return;
+    alert('Wrong password');
+  }
+}
+async function run(name, ...args) {
+  const r = await fetch('/api/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });
+  if (r.status === 401) { await askLogin(); return run(name, ...args); }
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.result;
+}
+function toast(msg, isError = false) {
+  const t = $('toast'); t.textContent = msg; t.style.background = isError ? '#991b1b' : '#132a1d';
+  t.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 3200);
+}
+function setModal(html) {
+  $('modal-root').innerHTML = html ? `<div class="modal-backdrop" onclick="if(event.target===this)closeModal()"><section class="modal">${html}</section></div>` : '';
+}
+function closeModal() { setModal(''); }
+function editedBadge(flag) { return flag ? '<span class="edited-tag">edited</span>' : ''; }
+function deriveSerialFromPlate(plate) {
+  const m = /(\d{3})$/.exec(String(plate || '').trim()) || /(\d+)$/.exec(String(plate || '').trim());
+  return m ? m[1].slice(-3).padStart(3, '0') : '';
+}
+
+async function refreshApp(notify = false) {
+  try {
+    state.data = await run('getBootstrap');
+    if (state.data.settings?.businessName) $('brand-name').textContent = state.data.settings.businessName;
+    if (state.view === 'registries') state.registries = await run('getRegistries');
+    if (state.view === 'payments') state.payLogs = await run('getPaymentLogs');
+    render();
+    if (notify) toast('Updated');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function showView(v) {
+  state.view = v;
+  if (v === 'registries') state.registries = await run('getRegistries');
+  if (v === 'payments') state.payLogs = await run('getPaymentLogs');
+  render();
+}
+
+function render() {
+  document.querySelectorAll('#bottom-nav button').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+  if (!state.data) { $('view').innerHTML = '<div class="loading">Loading…</div>'; return; }
+  if (state.view === 'dashboard') renderDashboard();
+  else if (state.view === 'orders') renderOrders();
+  else if (state.view === 'booking') renderBookingView();
+  else if (state.view === 'payments') renderPaymentLogsView();
+  else if (state.view === 'settings') renderSettingsView();
+  else renderRegistriesView();
+}
+
+function orderCard(o) {
+  const del = o.status === 'Delivered';
+  return `<article class="card order-card">
+    <div class="order-card-top" onclick="openOrder('${esc(o.orderId)}')" style="cursor:pointer">
+      <div>
+        <div class="order-name">${del ? '<span class="green-tick">✓</span>' : ''}${esc(o.customerName)} ${editedBadge(o.edited)}</div>
+        <div class="order-meta">${esc(o.customerId)} · ${esc(o.machine)} · ${esc(o.mobile)}</div>
+      </div>
+      <span class="status ${del ? 'delivered' : 'booked'}">${esc(o.status)}</span>
+    </div>
+    <div class="amount-row" onclick="openOrder('${esc(o.orderId)}')" style="cursor:pointer">
+      <div><small>${del ? 'Delivered' : 'Expected Delivery'}</small><b>${esc(del ? o.deliveryDate : o.expectedDeliveryDate)}</b></div>
+      <div><small>Advance + Other</small><b>${money(o.totalAdvance)}</b></div>
+      <div style="text-align:right"><small>Paid / Total</small><b>${money(o.totalPaid)} / ${money(o.totalBill)}</b></div>
+    </div>
+    <div class="order-actions">
+      <button class="btn btn-secondary btn-sm" onclick="openOrder('${esc(o.orderId)}')">Profile</button>
+      <div class="action-icons">
+        <button class="icon-btn" title="Delete" onclick="deleteOrderPrompt('${esc(o.orderId)}')">🗑</button>
+        <button class="icon-btn" title="Edit" onclick="editOrder('${esc(o.orderId)}')">✎</button>
+        <button class="icon-btn" title="Deliver" onclick="openDelivery('${esc(o.orderId)}')">✈</button>
+        <button class="icon-btn" title="Documents" onclick="openOrder('${esc(o.orderId)}','documents')">📷</button>
+        <button class="icon-btn" title="Invoice" onclick="openInvoiceModal('${esc(o.orderId)}')">🧾</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderDashboard() {
+  const d = state.data.summary;
+  const upcoming = state.data.orders.filter(o => o.status !== 'Delivered').slice(0, 6);
+  $('view').innerHTML = `
+    <div class="page-title"><div><h1>Dashboard</h1><p>Next Inv: <b>${esc(state.data.suggestions.invoiceNumber)}</b> · Next Plate: <b>${esc(state.data.suggestions.plateNumber)}</b></p></div>
+    <button class="btn btn-primary" onclick="startNewBooking()">+ New Booking</button></div>
+    <div class="metrics">
+      <div class="metric"><span>Bookings</span><strong>${d.totalOrders}</strong></div>
+      <div class="metric"><span>Pending</span><strong>${d.pending}</strong></div>
+      <div class="metric"><span>Delivered</span><strong>${d.delivered}</strong></div>
+      <div class="metric"><span>Collected</span><strong>${money(d.totalCollected)}</strong></div>
+      <div class="metric outstanding"><span>Outstanding</span><strong>${money(d.outstanding)}</strong></div>
+    </div>
+    <div class="page-title"><h2>Upcoming Deliveries</h2><button class="btn btn-secondary btn-sm" onclick="showView('orders')">All Orders</button></div>
+    <div class="order-list">${upcoming.length ? upcoming.map(orderCard).join('') : '<div class="empty">No pending bookings.</div>'}</div>`;
+}
+
+function renderOrders() {
+  const q = state.search.toLowerCase();
+  const items = state.data.orders.filter(o => !q || [o.customerName, o.customerId, o.mobile, o.machine, o.plateNumber, o.serialNumber, o.invoiceNumber].join(' ').toLowerCase().includes(q));
+  $('view').innerHTML = `
+    <div class="page-title"><div><h1>Orders List</h1><p>${items.length} customer orders</p></div><button class="btn btn-primary" onclick="startNewBooking()">+ New Booking</button></div>
+    <div class="filters"><input placeholder="Search name, ID, mobile, plate, S/N, invoice…" value="${esc(state.search)}" oninput="state.search=this.value;renderOrders()"></div>
+    <div class="order-list">${items.length ? items.map(orderCard).join('') : '<div class="empty">No matching orders.</div>'}</div>`;
+}
+
+function startNewBooking() {
+  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: today(), voucher: 'No', totalBill: state.data.settings.defaultTotalBill || 149000 };
+  state.view = 'booking'; render();
+}
+
+async function editOrder(orderId) {
+  const d = await run('getOrderDetail', orderId);
+  state.bookingDraft = {
+    step: 1, orderId, customerId: d.customer.CustomerId, machine: d.order.machine, dateOfVisit: d.order.dateOfVisit,
+    customerName: d.customer.Name, reference: d.customer.Reference, mobile: d.customer.Mobile, pinCode: d.customer.PinCode,
+    address: d.customer.Address, expectedDeliveryDate: d.order.expectedDeliveryDate, voucher: d.order.voucher,
+    totalBill: d.order.totalBill, remarks: d.order.remarks
+  };
+  state.view = 'booking'; render();
+}
+
+function renderBookingView() {
+  const d = state.bookingDraft || {}; const editing = Boolean(d.orderId);
+  const lockedBill = state.data.settings.lockTotalBill !== false;
+  const defaultBill = state.data.settings.defaultTotalBill || 149000;
+  if (d.step === 2 && !editing) {
+    const billVal = d.totalBill !== '' && d.totalBill != null ? d.totalBill : defaultBill;
+    $('view').innerHTML = `
+      <div class="page-title"><div><h1>Advance Payment Details</h1><p>${esc(d.customerName)} (${esc(d.customerId)})</p></div></div>
+      <form class="card" onsubmit="submitNewWithAdvance(event)">
+        <div class="form-grid">
+          <div><label>Total Bill Amount * ${lockedBill ? '<span class="edited-tag">🔒 Locked in Settings</span>' : ''}</label><input name="totalBill" id="adv-bill" type="number" min="0" step="0.01" value="${esc(billVal)}" ${lockedBill ? 'readonly' : ''} required oninput="updatePayWidget('adv')"></div>
+          <div><label>Advance Date *</label><input name="advanceDate" type="date" value="${today()}" required></div>
+          <div class="full">${payWidgetHtml('adv')}</div>
+          <div class="full"><label>Note</label><input name="advanceNote"></div>
+        </div>
+        <div class="form-actions"><button type="button" class="btn btn-secondary" onclick="state.bookingDraft.step=1;render()">← Prev</button><button class="btn btn-primary">Save Booking & Advance</button></div>
+      </form>`;
+    updatePayWidget('adv'); return;
+  }
+  const mOpts = (state.data.settings.machines || []).map(m => `<option ${m === d.machine ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  $('view').innerHTML = `
+    <div class="page-title"><div><h1>${editing ? 'Edit Booking' : 'Customer Order Record Form'}</h1></div></div>
+    <form class="card" onsubmit="submitStep1(event)">
+      <div class="form-grid">
+        <div><label>Machine *</label><select name="machine" required>${mOpts}</select></div>
+        <div><label>Customer ID *</label><input name="customerId" value="${esc(d.customerId)}" ${editing ? 'readonly' : 'required'}></div>
+        <div><label>Date Of Visit *</label><input name="dateOfVisit" type="date" value="${esc(d.dateOfVisit || today())}" required></div>
+        <div><label>Expected Delivery Date *</label><input name="expectedDeliveryDate" type="date" value="${esc(d.expectedDeliveryDate || '')}" required></div>
+        <div><label>Name of Customer *</label><input name="customerName" value="${esc(d.customerName || '')}" required></div>
+        <div><label>Reference</label><input name="reference" value="${esc(d.reference || '')}"></div>
+        <div><label>Mobile No. *</label><input name="mobile" value="${esc(d.mobile || '')}" required></div>
+        <div><label>Pin Code *</label><input name="pinCode" value="${esc(d.pinCode || '')}" required></div>
+        <div class="full"><label>Address *</label><textarea name="address" required>${esc(d.address || '')}</textarea></div>
+        <div class="full"><label>Voucher *</label><input type="hidden" name="voucher" id="v-val" value="${esc(d.voucher || 'No')}">
+          <div class="toggle-pair"><button type="button" class="toggle-btn ${(d.voucher || 'No') === 'No' ? 'active' : ''}" onclick="setV('No',this)">N</button><button type="button" class="toggle-btn ${d.voucher === 'Yes' ? 'active' : ''}" onclick="setV('Yes',this)">Y</button></div>
+        </div>
+        <div class="full"><label>Remarks</label><textarea name="remarks">${esc(d.remarks || '')}</textarea></div>
+      </div>
+      <div class="form-actions"><button type="button" class="btn btn-secondary" onclick="showView('orders')">Cancel</button><button class="btn btn-primary">${editing ? 'Save Changes' : 'Next: Advance Payment →'}</button></div>
+    </form>`;
+}
+function setV(v, b) { $('v-val').value = v; b.parentElement.querySelectorAll('.toggle-btn').forEach(x => x.classList.remove('active')); b.classList.add('active'); }
+
+async function submitStep1(e) {
+  e.preventDefault();
+  const fd = Object.fromEntries(new FormData(e.currentTarget).entries());
+  if (state.bookingDraft?.orderId) {
+    fd.orderId = state.bookingDraft.orderId;
+    state.selected = await run('saveBooking', fd);
+    await refreshApp(); showView('orders'); renderOrderModal(); toast('Saved (marked edited)');
+  } else { state.bookingDraft = { ...state.bookingDraft, ...fd, step: 2 }; render(); }
+}
+
+async function submitNewWithAdvance(e) {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const lines = readPayWidget('adv');
+  const payload = { ...state.bookingDraft, totalBill: f.totalBill.value, advanceDate: f.advanceDate.value, advanceNote: f.advanceNote.value, advanceLines: lines };
+  state.selected = await run('saveBooking', payload);
+  await refreshApp(); showView('orders'); renderOrderModal(); toast('Booking & advance saved!');
+}
+
+function payWidgetHtml(p, init = {}) {
+  const upiOpts = (state.data.settings.upiAccounts || []).map(a => `<option value="${esc(a)}" ${a === init.upiAccount ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  return `<div id="${p}-pw">
+    <div class="mode-pills">
+      <button type="button" class="mode-pill ${!init.upi && !init.cheque || init.cash ? 'active' : ''}" data-m="Cash" onclick="togglePM('${p}','Cash',this)">Cash</button>
+      <button type="button" class="mode-pill ${init.upi ? 'active' : ''}" data-m="UPI" onclick="togglePM('${p}','UPI',this)">UPI</button>
+      <button type="button" class="mode-pill ${init.cheque ? 'active' : ''}" data-m="Cheque" onclick="togglePM('${p}','Cheque',this)">Cheque</button>
+    </div>
+    <div id="${p}-b-Cash" class="mode-box" style="${!init.upi && !init.cheque || init.cash ? '' : 'display:none'}"><label>Cash Amount *</label><input id="${p}-ca" type="number" min="0" step="0.01" value="${init.cash || ''}" oninput="updatePayWidget('${p}')"></div>
+    <div id="${p}-b-UPI" class="mode-box" style="${init.upi ? '' : 'display:none'}"><div class="form-grid"><div><label>UPI Amount *</label><input id="${p}-ua" type="number" min="0" step="0.01" value="${init.upi || ''}" oninput="updatePayWidget('${p}')"></div><div><label>UPI Account *</label><select id="${p}-uacct"><option value="">Select…</option>${upiOpts}</select></div></div></div>
+    <div id="${p}-b-Cheque" class="mode-box" style="${init.cheque ? '' : 'display:none'}"><div class="form-grid"><div><label>Cheque No. *</label><input id="${p}-cn" value="${esc(init.chequeNumber || '')}"></div><div><label>Cheque Amount *</label><input id="${p}-qa" type="number" min="0" step="0.01" value="${init.cheque || ''}" oninput="updatePayWidget('${p}')"></div><div class="full"><label>Bank Name (optional)</label><input id="${p}-bk" value="${esc(init.bankName || '')}"></div></div></div>
+    <div class="live-bar"><small>Total Payment</small><strong id="${p}-tot">₹0.00</strong></div>
+  </div>`;
+}
+function togglePM(p, m, b) { b.classList.toggle('active'); $(`${p}-b-${m}`).style.display = b.classList.contains('active') ? '' : 'none'; updatePayWidget(p); }
+function readPayWidget(p) {
+  const pw = $(`${p}-pw`), ms = [...pw.querySelectorAll('.mode-pill.active')].map(x => x.dataset.m), out = [];
+  if (ms.includes('Cash') && Number($(`${p}-ca`).value) > 0) out.push({ mode: 'Cash', amount: $(`${p}-ca`).value });
+  if (ms.includes('UPI') && Number($(`${p}-ua`).value) > 0) out.push({ mode: 'UPI', amount: $(`${p}-ua`).value, upiAccount: $(`${p}-uacct`).value });
+  if (ms.includes('Cheque') && Number($(`${p}-qa`).value) > 0) out.push({ mode: 'Cheque', amount: $(`${p}-qa`).value, chequeNumber: $(`${p}-cn`).value, bankName: $(`${p}-bk`).value });
+  return out;
+}
+function updatePayWidget(p) { const tot = readPayWidget(p).reduce((s, x) => s + Number(x.amount || 0), 0); $(`${p}-tot`).textContent = money(tot); }
+
+async function openOrder(orderId, tab = 'summary') {
+  // 1) open instantly from the list data we already have
+  const o = (state.data.orders || []).find(x => x.orderId === orderId);
+  if (o) {
+    state.selected = {
+      _partial: true, order: o,
+      customer: { CustomerId: o.customerId, Name: o.customerName, Mobile: o.mobile, Reference: o.reference, PinCode: o.pinCode, Address: o.address },
+      totals: { advanceInitial: o.advanceInitial, otherPayments: o.otherPayments, totalAdvance: o.totalAdvance, deliveryPayment: o.deliveryPayment, totalPaid: o.totalPaid, balanceDue: o.balanceDue },
+      payments: [], documents: [], invoice: null, audit: null
+    };
+    state.detailTab = tab; renderOrderModal();
+  }
+  // 2) fetch the full detail in the background and refresh the open modal
+  try {
+    const d = await run('getOrderDetail', orderId);
+    if (!o || (state.selected && state.selected.order.orderId === orderId && $('modal-root').innerHTML)) {
+      state.selected = d; state.detailTab = state.detailTab || tab; renderOrderModal();
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function loadAudit() {
+  const id = state.selected.order.orderId;
+  if (state._auditLoading === id) return; state._auditLoading = id;
+  try {
+    const a = await run('getOrderAudit', id);
+    if (state.selected && state.selected.order.orderId === id) { state.selected.audit = a; if (state.detailTab === 'audit') renderOrderModal(); }
+  } catch (e) { toast(e.message, true); } finally { state._auditLoading = null; }
+}
+
+function renderOrderModal() {
+  const d = state.selected, o = d.order, c = d.customer, t = d.totals, del = o.status === 'Delivered';
+  setModal(`<header class="modal-head"><h2>Customer Profile · ${esc(c.CustomerId)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+  <div class="modal-body">
+    <div class="detail-hero"><h2>${del ? '<span class="green-tick">✓</span>' : ''}${esc(c.Name)} ${editedBadge(o.edited)}</h2><p>${esc(o.machine)} · ${esc(o.status)}</p></div>
+    <div class="detail-grid">
+      <div class="kv"><span>Total Bill</span><b>${money(o.totalBill)}</b></div>
+      <div class="kv"><span>Initial Advance</span><b>${money(t.advanceInitial)}</b></div>
+      <div class="kv"><span>Other Payments</span><b>${money(t.otherPayments)}</b></div>
+      <div class="kv"><span>Total Advance</span><b>${money(t.totalAdvance)}</b></div>
+      <div class="kv"><span>Balance Due</span><b class="negative">${money(t.balanceDue)}</b></div>
+    </div>
+    <div class="tabs">
+      <button class="${state.detailTab === 'summary' ? 'active' : ''}" onclick="state.detailTab='summary';renderOrderModal()">Details</button>
+      <button class="${state.detailTab === 'payments' ? 'active' : ''}" onclick="state.detailTab='payments';renderOrderModal()">Payments (${d._partial ? '…' : d.payments.length})</button>
+      <button class="${state.detailTab === 'documents' ? 'active' : ''}" onclick="state.detailTab='documents';renderOrderModal()">Documents (${d._partial ? '…' : d.documents.length})</button>
+      <button class="${state.detailTab === 'audit' ? 'active' : ''}" onclick="state.detailTab='audit';renderOrderModal()">History</button>
+    </div>
+    ${renderModalTab()}
+    <div class="form-actions">
+      <button class="btn btn-danger btn-sm" onclick="deleteOrderPrompt('${esc(o.orderId)}')">Delete</button>
+      <button class="btn btn-secondary btn-sm" onclick="closeModal();editOrder('${esc(o.orderId)}')">Edit Details</button>
+      <button class="btn btn-secondary btn-sm" onclick="openPayment('${esc(o.orderId)}','Other payment')">+ Other Payment</button>
+      <button class="btn btn-secondary btn-sm" onclick="openInvoiceModal('${esc(o.orderId)}')">🧾 Invoice</button>
+      <button class="btn btn-primary btn-sm" onclick="openDelivery('${esc(o.orderId)}')">${del ? 'Edit Delivery' : 'Deliver'}</button>
+    </div>
+  </div>`);
+}
+
+function renderModalTab() {
+  const d = state.selected, o = d.order, c = d.customer;
+  const spin = '<div class="loading" style="min-height:120px">Loading…</div>';
+  if (d._partial && (state.detailTab === 'payments' || state.detailTab === 'documents')) return spin;
+  if (state.detailTab === 'payments') {
+    return d.payments.map(p => `<div class="card" style="margin-bottom:8px"><b>${esc(p.PaymentType)}</b> · ${esc(p.PaymentDate)} · <b>${money(p.TotalAmount)}</b> ${editedBadge(p.Edited === 'Yes')}
+      <div class="order-meta">${p.lines.map(l => `${esc(l.Mode)} ${money(l.Amount)}${l.UpiAccount ? ' (' + esc(l.UpiAccount) + ')' : ''}${l.ChequeNumber ? ' (#' + esc(l.ChequeNumber) + ')' : ''}`).join(' + ')}</div>
+      <button class="btn btn-secondary btn-sm" style="margin-top:6px" onclick="openEditPayment('${esc(p.PaymentId)}')">Edit</button></div>`).join('') || '<div class="empty">No payments yet.</div>';
+  }
+  if (state.detailTab === 'documents') {
+    return `<div class="card" style="margin-bottom:10px"><label>Upload Document (Aadhaar, Subsidy Form, etc.)</label><input id="doc-file" type="file"><select id="doc-cat" style="margin-top:6px"><option>Aadhaar</option><option>Subsidy form</option><option>Invoice</option><option>Other</option></select><button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="uploadDoc()">Upload</button></div>` +
+      (d.documents.map(x => `<div class="card" style="margin-bottom:6px"><b>${esc(x.Category)}</b> — <a target="_blank" href="${esc(x.Url)}">${esc(x.FileName)}</a></div>`).join('') || '<div class="empty">No documents yet.</div>');
+  }
+  if (state.detailTab === 'audit') {
+    if (d.audit == null) { if (!d._partial) loadAudit(); return spin; }
+    return d.audit.map(a => `<div class="card" style="margin-bottom:6px"><b>${esc(a.Action)}</b><div class="order-meta">${esc(a.CreatedAt)}</div></div>`).join('') || '<div class="empty">No logs.</div>';
+  }
+  return `<div class="detail-grid">
+    <div class="kv"><span>Mobile</span><b>${esc(c.Mobile)}</b></div>
+    <div class="kv"><span>Expected Delivery</span><b>${esc(o.expectedDeliveryDate)}</b></div>
+    <div class="kv"><span>Voucher</span><b>${esc(o.voucher)}</b></div>
+    <div class="kv"><span>Delivery Date</span><b>${esc(o.deliveryDate || '—')} ${editedBadge(o.deliveryEdited)}</b></div>
+    <div class="kv full"><span>Address</span><b>${esc(c.Address)}</b></div>
+    ${o.voucher === 'Yes' || o.plateNumber ? `<div class="kv"><span>Plate No.</span><b>${esc(o.plateNumber || '—')}</b></div><div class="kv"><span>S/N No.</span><b>${esc(o.serialNumber || '—')}</b></div><div class="kv"><span>Invoice No.</span><b>${esc(o.invoiceNumber || '—')}</b></div>` : ''}
+  </div>`;
+}
+
+function openPayment(orderId, type) {
+  setModal(`<header class="modal-head"><h2>${esc(type)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+    <form class="modal-body" onsubmit="submitPay(event,'${esc(orderId)}','${esc(type)}')"><div class="form-grid">
+      <div><label>Date *</label><input name="paymentDate" type="date" value="${today()}" required></div>
+      <div><label>Note</label><input name="note"></div>
+      <div class="full">${payWidgetHtml('mp')}</div>
+    </div><div class="form-actions"><button type="button" class="btn btn-secondary" onclick="renderOrderModal()">Cancel</button><button class="btn btn-primary">Save</button></div></form>`);
+  updatePayWidget('mp');
+}
+async function submitPay(e, orderId, paymentType) {
+  e.preventDefault(); const f = e.currentTarget;
+  state.selected = await run('savePayment', { orderId, paymentType, paymentDate: f.paymentDate.value, note: f.note.value, lines: readPayWidget('mp') });
+  await refreshApp(); state.detailTab = 'payments'; renderOrderModal(); toast('Payment saved');
+}
+
+function openEditPayment(paymentId) {
+  const p = state.selected.payments.find(x => x.PaymentId === paymentId);
+  const init = { cash: 0, upi: 0, cheque: 0, upiAccount: '', chequeNumber: '', bankName: '' };
+  p.lines.forEach(l => {
+    if (l.Mode === 'Cash') init.cash += Number(l.Amount);
+    if (l.Mode === 'UPI') { init.upi += Number(l.Amount); init.upiAccount = l.UpiAccount; }
+    if (l.Mode === 'Cheque') { init.cheque += Number(l.Amount); init.chequeNumber = l.ChequeNumber; init.bankName = l.BankName; }
+  });
+  setModal(`<header class="modal-head"><h2>Edit Payment</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+    <form class="modal-body" onsubmit="submitEditPay(event,'${esc(p.PaymentId)}','${esc(p.PaymentType)}')"><div class="form-grid">
+      <div><label>Date *</label><input name="paymentDate" type="date" value="${esc(p.PaymentDate)}" required></div>
+      <div><label>Note</label><input name="note" value="${esc(p.Note)}"></div>
+      <div class="full">${payWidgetHtml('ep', init)}</div>
+    </div><div class="form-actions"><button type="button" class="btn btn-secondary" onclick="renderOrderModal()">Cancel</button><button class="btn btn-primary">Save Changes</button></div></form>`);
+  updatePayWidget('ep');
+}
+async function submitEditPay(e, paymentId, paymentType) {
+  e.preventDefault(); const f = e.currentTarget;
+  state.selected = await run('updatePayment', { paymentId, paymentType, paymentDate: f.paymentDate.value, note: f.note.value, lines: readPayWidget('ep') });
+  await refreshApp(); state.detailTab = 'payments'; renderOrderModal(); toast('Payment updated');
+}
+
+async function openDelivery(orderId) {
+  const d = await run('getOrderDetail', orderId); state.selected = d;
+  const o = d.order, v = o.voucher === 'Yes', isEdit = o.status === 'Delivered';
+  const plate = o.plateNumber || (v ? await run('suggestPlateNumber', orderId) : '');
+  const serial = o.serialNumber || (v ? deriveSerialFromPlate(plate) : '');
+  const inv = o.invoiceNumber || (v ? await run('suggestInvoiceNumber', orderId) : '');
+  setModal(`<header class="modal-head"><h2>${isEdit ? 'Edit Delivery' : 'Deliver Machine'}</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+    <form class="modal-body" onsubmit="submitDelivery(event,'${esc(orderId)}',${isEdit})"><div class="form-grid">
+      <div><label>Delivery Date *</label><input name="deliveryDate" type="date" value="${esc(o.deliveryDate || today())}" required></div>
+      ${v ? `<div><label>Plate No. *</label><input id="dp" name="plateNumber" value="${esc(plate)}" required oninput="$('ds').value=deriveSerialFromPlate(this.value)"></div>
+        <div><label>S/N No. *</label><input id="ds" name="serialNumber" value="${esc(serial)}" required></div>
+        <div><label>Bill / Invoice No. *</label><input name="invoiceNumber" value="${esc(inv)}" required></div>` : ''}
+      ${!isEdit ? `<div class="full"><label>Delivery Payment (optional)</label>${payWidgetHtml('delp')}</div>` : ''}
+      <div class="full"><label>Delivery Remarks</label><textarea name="deliveryRemarks">${esc(o.deliveryRemarks || '')}</textarea></div>
+    </div><div class="form-actions"><button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary">${isEdit ? 'Save Changes' : 'Confirm Delivery'}</button></div></form>`);
+  if (!isEdit) updatePayWidget('delp');
+}
+
+async function submitDelivery(e, orderId, isEdit) {
+  e.preventDefault(); const f = e.currentTarget;
+  const payload = { orderId, isEdit, deliveryDate: f.deliveryDate.value, plateNumber: f.plateNumber?.value || '', serialNumber: f.serialNumber?.value || '', invoiceNumber: f.invoiceNumber?.value || '', deliveryRemarks: f.deliveryRemarks.value };
+  if (!isEdit) { const lines = readPayWidget('delp'); if (lines.length) payload.payment = { lines }; }
+  state.selected = await run('saveDelivery', payload);
+  await refreshApp(); renderOrderModal(); toast(isEdit ? 'Delivery updated' : 'Delivered!');
+}
+
+async function deleteOrderPrompt(orderId) {
+  if (!confirm('Archive/Delete this order?')) return;
+  await run('archiveOrder', orderId); closeModal(); await refreshApp(); toast('Order archived');
+}
+
+async function shrinkImage(file) {
+  if (!/^image\/(jpeg|png|webp)/.test(file.type)) return file;
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
+  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+}
+async function uploadDoc() {
+  let file = $('doc-file').files[0]; if (!file) return;
+  try { file = await shrinkImage(file); } catch (e) {}
+  const r = new FileReader();
+  r.onload = async () => {
+    try {
+      state.selected = await run('uploadDocument', { orderId: state.selected.order.orderId, fileName: file.name, mimeType: file.type, base64: String(r.result).split(',')[1], category: $('doc-cat').value });
+      await refreshApp(); state.detailTab = 'documents'; renderOrderModal(); toast('Uploaded!');
+    } catch (e) { toast(e.message, true); }
+  };
+  r.readAsDataURL(file);
+}
+
+function openQuickInvoiceModal() {
+  const opts = state.data.orders.map(o => `<option value="${esc(o.orderId)}">${esc(o.customerName)} (${esc(o.customerId)})</option>`).join('');
+  setModal(`<header class="modal-head"><h2>Select Customer</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+    <div class="modal-body"><select id="qi-ord">${opts}</select><div class="form-actions"><button class="btn btn-primary" onclick="openInvoiceModal($('qi-ord').value)">Continue →</button></div></div>`);
+}
+
+async function openInvoiceModal(orderId) {
+  const d = await run('getOrderDetail', orderId); state.selected = d;
+  const o = d.order;
+  const plate = o.plateNumber || await run('suggestPlateNumber', orderId);
+  const serial = o.serialNumber || deriveSerialFromPlate(plate);
+  const inv = o.invoiceNumber || await run('suggestInvoiceNumber', orderId);
+  setModal(`<header class="modal-head"><h2>Invoice Generator · ${esc(d.customer.Name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+    <form class="modal-body" onsubmit="submitInv(event,'${esc(orderId)}')"><div class="form-grid">
+      <div><label>Invoice No. *</label><input name="invoiceNumber" value="${esc(inv)}" required></div>
+      <div><label>Invoice Date *</label><input name="invoiceDate" type="date" value="${esc(o.deliveryDate || today())}" required></div>
+      <div><label>Plate No. *</label><input name="plateNumber" value="${esc(plate)}" required oninput="$('is').value=deriveSerialFromPlate(this.value)"></div>
+      <div><label>S/N No. *</label><input id="is" name="serialNumber" value="${esc(serial)}" required></div>
+    </div><div class="form-actions"><button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary">Generate PDF</button></div></form>`);
+}
+
+async function submitInv(e, orderId) {
+  e.preventDefault(); const f = e.currentTarget;
+  state.selected = await run('generateInvoice', orderId, { invoiceNumber: f.invoiceNumber.value, invoiceDate: f.invoiceDate.value, plateNumber: f.plateNumber.value, serialNumber: f.serialNumber.value });
+  await refreshApp();
+  const inv = state.selected.invoice;
+  if (inv) {
+    setModal(`<header class="modal-head"><h2>Invoice Ready · #${esc(inv.InvoiceNumber)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></header>
+      <div class="modal-body">
+        <div class="notice">Invoice saved. Open it to print or save as PDF.</div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="printInvoice('${esc(state.selected.order.orderId)}')">🖨 Open / Print Invoice</button>
+          <button class="btn btn-secondary" onclick="renderOrderModal()">Back to Profile</button>
+        </div>
+      </div>`);
+  } else { renderOrderModal(); }
+  toast('Invoice generated!');
+}
+
+function renderSettingsView() {
+  const s = state.data.settings.raw || {};
+  const fields = state.data.settings.invoiceFields || [];
+  const fcfg = state.data.settings.invoiceFieldConfig || {};
+  $('view').innerHTML = `<div class="page-title"><div><h1>Settings</h1><p>Adjust fixed total amount, invoice sheet template, cell mapping, machines & UPI accounts.</p></div></div>
+    <form class="card" onsubmit="submitSettings(event)"><div class="form-grid">
+      <div><label>Default Total Bill Amount (₹)</label><input name="DefaultTotalBill" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
+      <div><label>Lock Total Bill on Form?</label><select name="LockTotalBill"><option value="Yes" ${(s.LockTotalBill || 'Yes') === 'Yes' ? 'selected' : ''}>Yes (Settings only)</option><option value="No" ${s.LockTotalBill === 'No' ? 'selected' : ''}>No</option></select></div>
+      <div><label>Business Name</label><input name="BusinessName" value="${esc(s.BusinessName || '')}"></div>
+      <div><label>Business Address</label><input name="BusinessAddress" value="${esc(s.BusinessAddress || '')}"></div>
+      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
+      <div><label>Plate Prefix</label><input name="PlatePrefix" value="${esc(s.PlatePrefix || 'GJ/8552/193')}"></div>
+      <div><label>Machines (one per line)</label><textarea name="Machines">${esc(s.Machines || '')}</textarea></div>
+      <div><label>UPI Accounts (one per line)</label><textarea name="UPIAccounts">${esc(s.UPIAccounts || '')}</textarea></div>
+      <div class="full"><label>Invoice fields — tick to show on invoice, then set the sheet cell it fills</label>
+        <div class="table-wrap"><table><thead><tr><th>Show</th><th>Field</th><th>Value cell</th><th>Label cell (cleared if hidden)</th></tr></thead><tbody>
+        ${fields.map(f => { const c = fcfg[f.key] || {}; return `<tr><td><input type="checkbox" class="fld-show" data-k="${f.key}" ${c.show !== false ? 'checked' : ''} style="width:auto"></td><td>${esc(f.label)}</td><td><input class="fld-cell" data-k="${f.key}" value="${esc(c.cell || f.cell)}" style="width:90px"></td><td><input class="fld-label" data-k="${f.key}" value="${esc(c.labelCell === undefined ? f.labelCell : c.labelCell)}" style="width:90px"></td></tr>`; }).join('')}
+        </tbody></table></div></div>
+    </div><div class="form-actions"><button class="btn btn-primary">Save Settings</button></div></form>`;
+}
+
+async function submitSettings(e) {
+  e.preventDefault();
+  const p = Object.fromEntries(new FormData(e.currentTarget).entries());
+  const re = /^[A-Z]{1,2}[0-9]{1,4}$/, cfg = {}, used = {};
+  for (const box of document.querySelectorAll('.fld-show')) {
+    const k = box.dataset.k;
+    const cell = document.querySelector('.fld-cell[data-k="' + k + '"]').value.trim().toUpperCase();
+    const label = document.querySelector('.fld-label[data-k="' + k + '"]').value.trim().toUpperCase();
+    if (cell && !re.test(cell)) return toast('Invalid cell for ' + k + ': ' + cell, true);
+    if (label && !re.test(label)) return toast('Invalid label cell for ' + k + ': ' + label, true);
+    if (box.checked && cell) {
+      if (used[cell]) return toast('Cell ' + cell + ' is used by two fields', true);
+      used[cell] = 1;
+    }
+    cfg[k] = { show: box.checked, cell: cell, labelCell: label };
+  }
+  p.InvoiceFieldConfig = JSON.stringify(cfg);
+  await run('saveSettings', p); await refreshApp(); toast('Settings saved!');
+}
+
+function renderPaymentLogsView() {
+  $('view').innerHTML = `<div class="page-title"><div><h1>Payment Logs</h1></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Type</th><th>Modes</th><th>Total</th></tr></thead><tbody>${state.payLogs.map(p => `<tr><td>${esc(p.PaymentDate)} ${editedBadge(p.Edited === 'Yes')}</td><td><b>${esc(p.customerName)}</b> (${esc(p.customerId)})</td><td>${esc(p.PaymentType)}</td><td>${p.lines.map(l => `${esc(l.Mode)} ${money(l.Amount)}`).join(' + ')}</td><td><b>${money(p.TotalAmount)}</b></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function renderRegistriesView() {
+  const r = state.registries || { plateNumbers: [], serialNumbers: [], invoices: [] };
+  $('view').innerHTML = `<div class="page-title"><div><h1>S/N, Plate & Invoice Sheets</h1></div></div>
+    <div class="tabs"><button class="${state.regTab === 'plate' ? 'active' : ''}" onclick="state.regTab='plate';renderRegistriesView()">Plate No. (${r.plateNumbers.length})</button>
+    <button class="${state.regTab === 'serial' ? 'active' : ''}" onclick="state.regTab='serial';renderRegistriesView()">S/N No. (${r.serialNumbers.length})</button>
+    <button class="${state.regTab === 'inv' ? 'active' : ''}" onclick="state.regTab='inv';renderRegistriesView()">Invoices (${r.invoices.length})</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Number</th><th>Customer</th><th>Source</th></tr></thead><tbody>${
+      (state.regTab === 'plate' ? r.plateNumbers.map(x => `<tr><td><b>${esc(x.PlateNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`) :
+      state.regTab === 'serial' ? r.serialNumbers.map(x => `<tr><td><b>${esc(x.SerialNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`) :
+      r.invoices.map(x => `<tr><td><b>${esc(x.InvoiceNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`)).join('')
+    }</tbody></table></div>`;
+}
+
+document.addEventListener('DOMContentLoaded', () => refreshApp());
+
+async function printInvoice(orderId) {
+  const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
+  let rows = '';
+  for (let i = 1; i <= r.rows; i++) {
+    rows += '<tr>' + cols.map(c => {
+      const x = r.cells[c + i];
+      const st = x ? 'padding:5px 8px;' + (x.b ? 'font-weight:700;' : '') + (x.big ? 'font-size:20px;' : '') + (x.h ? 'background:#e8f6ed;' : '') + (x.bd ? 'border:1px solid #333;' : '') : 'padding:5px 8px;';
+      return '<td style="' + st + '">' + (x && x.t ? esc(x.t) : '&nbsp;') + '</td>';
+    }).join('') + '</tr>';
+  }
+  setModal('<header class="modal-head"><h2>Invoice #' + esc(r.invoiceNumber) + '</h2><button class="icon-btn" onclick="closeModal()">✕</button></header><div class="modal-body"><div id="inv-print" style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;min-width:720px;table-layout:fixed;font-size:13px"><colgroup>' + r.widths.map(w => '<col style="width:' + w + 'px">').join('') + '</colgroup>' + rows + '</table></div><div class="form-actions"><button class="btn btn-primary" onclick="window.print()">🖨 Print / Save as PDF</button><button class="btn btn-secondary" onclick="closeModal()">Close</button></div></div>');
+}
+</script>
+
+</body>
+</html>
