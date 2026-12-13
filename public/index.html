@@ -93,6 +93,45 @@ body{margin:0;background:radial-gradient(1200px 380px at 50% -120px,#d9efe0 0,tr
 .customer-subline{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;margin-bottom:10px}
 .detail-hero h2{overflow-wrap:anywhere}
 
+/* Dashboard layout follows the compact booking dashboard reference. */
+.dashboard-title{align-items:center;margin:7px 0 12px}
+.dashboard-title p{font-size:12px}
+.dashboard-next{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0 0 12px;box-shadow:var(--shadow-sm)}
+.dashboard-next div{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;padding:9px 7px;background:var(--soft-surface);font-size:11px;color:var(--muted);white-space:nowrap}
+.dashboard-next b{color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.dashboard-finance{display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--soft-surface);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:var(--shadow-sm)}
+.dashboard-finance div{min-width:0}
+.dashboard-finance small{display:block;color:var(--muted);font-size:11px}
+.dashboard-finance strong{display:block;margin-top:2px;font-size:18px;letter-spacing:-.3px}
+.dashboard-finance .collected strong{color:var(--green)}
+.dashboard-finance .pending strong{color:var(--danger)}
+.dashboard-finance .total{grid-column:1/-1;border-top:1px solid var(--line);padding-top:9px;display:flex;justify-content:space-between;align-items:center}
+.dashboard-finance .total strong{font-size:15px;margin:0}
+.dashboard-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.dashboard-count{background:var(--soft-surface);border:1px solid var(--line);border-radius:14px;padding:10px 7px;text-align:center;box-shadow:var(--shadow-sm)}
+.dashboard-count strong{display:block;font-size:19px;line-height:1.1}
+.dashboard-count span{font-size:10.5px;color:var(--muted)}
+.dashboard-section-title{align-items:center;margin:0 0 10px}
+.dashboard-section-title h2{margin:0;font-size:17px}
+.customer-row{border-radius:15px}
+.customer-row summary{padding:12px}
+.customer-expanded{padding:0 12px 12px}
+.customer-numbers{gap:6px}
+.customer-numbers div{padding:8px 7px}
+.customer-numbers b{font-size:11.5px}
+.customer-summary-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.customer-code{font-size:10px;color:var(--muted);background:var(--soft-surface);padding:3px 7px;border-radius:7px}
+.customer-card-name{font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.customer-machine{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.customer-expected{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 9px;margin:9px 0;background:var(--soft-surface);border:1px solid var(--line);border-radius:10px;font-size:11px}
+.customer-money{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:8px 0}
+.customer-money div{padding:7px 5px;text-align:center;min-width:0}
+.customer-money div+div{border-left:1px solid var(--line)}
+.customer-money small{display:block;font-size:9px;color:var(--muted)}
+.customer-money b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.customer-serial-line{font-size:10px;color:var(--muted);padding:6px 8px;background:var(--soft-surface);border-radius:8px;margin-bottom:9px}
+.detail-hero h2{display:block;line-height:1.25}
+
 .action-icons{display:flex;gap:6px}
 .filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
 .filters input{flex:1;min-width:200px;border-radius:14px;padding:11px 14px;box-shadow:var(--shadow-sm)}
@@ -167,6 +206,8 @@ tbody tr:hover{background:#f0f8f3}
   .modal{width:100%;max-height:94vh;border-radius:24px 24px 0 0;animation:sheet .28s ease}
   @keyframes sheet{from{transform:translateY(100%)}to{transform:none}}
   .page-title h1{font-size:22px}
+  .dashboard-title .btn{padding:9px 11px;font-size:12px}
+  .dashboard-finance strong{font-size:17px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 :root[data-theme='light']{--soft-surface:#f6faf7}
@@ -293,8 +334,11 @@ function orderCard(o) {
   const del = o.status === 'Delivered';
   return `<details class="card customer-row">
     <summary><span class="customer-heading"><strong>${esc(o.customerName)} ${editedBadge(o.edited)}</strong><small>${esc(o.customerId)} · ${esc(o.machine)} · ${esc(o.mobile)}</small></span><span class="status ${del ? 'delivered' : 'booked'}">${esc(o.status)}</span></summary>
-    <div class="customer-expanded"><div class="customer-numbers"><div><small>Invoice</small><b>${esc(o.invoiceNumber || 'Not Issued')}</b></div><div><small>Plate No.</small><b>${esc(o.plateNumber || 'Not Issued')}</b></div><div><small>Serial No.</small><b>${esc(o.serialNumber || 'Not Issued')}</b></div></div>
-    <div class="customer-subline"><span>${del ? 'Delivered' : 'Expected'}: ${esc(del ? o.deliveryDate : o.expectedDeliveryDate)}</span><span>Due: <b class="negative">${money(o.balanceDue)}</b></span></div>
+    <div class="customer-expanded"><div class="customer-summary-top"><span class="customer-code">${esc(o.customerId)}</span><span class="status ${del ? 'delivered' : 'booked'}">${esc(o.status)}</span></div>
+    <div class="customer-card-name" title="${esc(o.customerName)}">${esc(o.customerName)}</div><div class="customer-machine">${esc(o.machine)}</div>
+    <div class="customer-expected"><span>▣ &nbsp;${del ? 'Delivered' : 'Expected Delivery'}</span><b>${esc(del ? o.deliveryDate || '—' : o.expectedDeliveryDate || '—')}</b></div>
+    <div class="customer-money"><div><small>Paid</small><b>${money(o.totalAdvance)}</b></div><div><small>Total</small><b>${money(o.totalBill)}</b></div><div><small>Balance Due</small><b class="negative">${money(o.balanceDue)}</b></div></div>
+    <div class="customer-serial-line">▤ ${esc(o.invoiceNumber || 'Not Issued')} &nbsp; · &nbsp; # ${esc(o.plateNumber || 'Not Issued')} &nbsp; · &nbsp; S/N ${esc(o.serialNumber || 'Not Issued')}</div>
     <div class="order-actions"><button class="btn btn-secondary btn-sm" onclick="openOrder('${esc(o.orderId)}')">View Profile</button><div class="action-icons"><button class="icon-btn" title="Delete customer" onclick="deleteOrderPrompt('${esc(o.orderId)}')">🗑</button><button class="icon-btn" title="Edit" onclick="editOrder('${esc(o.orderId)}')">✎</button><button class="icon-btn" title="Deliver" onclick="openDelivery('${esc(o.orderId)}')">✈</button><button class="icon-btn" title="Invoice" onclick="openInvoiceModal('${esc(o.orderId)}')">🧾</button></div></div></div>
   </details>`;
 }
@@ -303,16 +347,11 @@ function renderDashboard() {
   const d = state.data.summary;
   const upcoming = state.data.orders.filter(o => o.status !== 'Delivered').slice(0, 6);
   $('view').innerHTML = `
-    <div class="page-title"><div><h1>Dashboard</h1><p>Next Inv: <b>${esc(state.data.suggestions.invoiceNumber)}</b> · Next Plate: <b>${esc(state.data.suggestions.plateNumber)}</b></p></div>
-    <button class="btn btn-primary" onclick="startNewBooking()">+ New Booking</button></div>
-    <div class="metrics">
-      <div class="metric"><span>Bookings</span><strong>${d.totalOrders}</strong></div>
-      <div class="metric"><span>Pending</span><strong>${d.pending}</strong></div>
-      <div class="metric"><span>Delivered</span><strong>${d.delivered}</strong></div>
-      <div class="metric"><span>Collected</span><strong>${money(d.totalCollected)}</strong></div>
-      <div class="metric outstanding"><span>Outstanding</span><strong>${money(d.outstanding)}</strong></div>
-    </div>
-    <div class="page-title"><h2>Upcoming Deliveries</h2><button class="btn btn-secondary btn-sm" onclick="showView('orders')">All Orders</button></div>
+    <div class="page-title dashboard-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div><button class="btn btn-primary" onclick="startNewBooking()">＋ <span class="lbl">New Booking</span></button></div>
+    <div class="dashboard-next"><div>Next Inv: <b>${esc(state.data.suggestions.invoiceNumber)}</b></div><div>Next Plate: <b>${esc(state.data.suggestions.plateNumber)}</b></div></div>
+    <div class="dashboard-finance"><div class="collected"><small>Total Collected</small><strong>${money(d.totalCollected)}</strong></div><div class="pending" style="text-align:right"><small>Total Pending</small><strong>${money(d.outstanding)}</strong></div><div class="total"><small>Total Orders (${d.totalOrders})</small><strong>${money((d.totalCollected || 0) + (d.outstanding || 0))}</strong></div></div>
+    <div class="dashboard-counts"><div class="dashboard-count"><strong>${d.totalOrders}</strong><span>Bookings</span></div><div class="dashboard-count"><strong>${d.pending}</strong><span>Pending</span></div><div class="dashboard-count"><strong>${d.delivered}</strong><span>Delivered</span></div></div>
+    <div class="page-title dashboard-section-title"><h2>Upcoming Deliveries</h2><button class="btn btn-secondary btn-sm" onclick="showView('orders')">All Orders ›</button></div>
     <div class="order-list">${upcoming.length ? upcoming.map(orderCard).join('') : '<div class="empty">No pending bookings.</div>'}</div>`;
 }
 
