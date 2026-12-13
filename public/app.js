@@ -1,0 +1,774 @@
+'use strict';
+const state = {data: null, view: 'dashboard', search: '', detailTab: 'summary', regTab: 'plate', payLogs: []};
+const icon = name => '<i aria-hidden="true">' + name + '</i>';
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('customer-orders-theme', theme);
+  const button = $('theme-toggle');
+  button.querySelector('i').textContent = theme === 'dark' ? 'light_mode' : 'dark_mode';
+  button.title = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+}
+function toggleTheme() { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); }
+const $ = (id) => document.getElementById(id);
+const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Intl.DateTimeFormat('sv-SE',{ timeZone:'Asia/Kolkata' }).format(new Date());
+const dateText = date => date && /^\d{4}-\d{2}-\d{2}$/.test(date)
+  ? new Date(date + 'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : date || '—';
+const amount = n => money(n).replace(/\.00$/, '');
+const issued = o => !!(o.invoiceIssued || o.invoiceNumber);
+const numberText = value => esc(value || 'Not Issued');
+const modal = $('modal-root');
+let version = 0;
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Could not complete that action', true));
+
+let loginPending;
+function askLogin() {
+  if (loginPending) return loginPending;
+  loginPending = new Promise((resolve,reject)=>{
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label','Sign in');
+    dialog.innerHTML = `<header class="modal-head"><h2>Customer Orders</h2></header>
+      <form><div class="modal-body stack">
+        <label>App password<input name="password" type="password" autocomplete="current-password" required autofocus></label>
+        <small class="negative" role="alert" hidden></small></div>
+        <footer class="form-actions"><button type="button" class="btn btn-secondary">Cancel</button>
+        <button class="btn btn-primary">Sign in</button></footer></form>`;
+    document.body.append(dialog);
+    dialog.onclose=()=>{
+      dialog.remove();
+      loginPending=null;
+      if (dialog.returnValue==='ok') resolve();
+      else reject(new Error('Login cancelled'));
+    };
+    dialog.querySelector('.btn-secondary').onclick=()=>dialog.close();
+    dialog.querySelector('form').onsubmit=async e=>{
+      const field=e.target.elements.password, error=dialog.querySelector('[role=alert]');
+      try {
+        const r=await fetch('/api/login',{method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify({password:field.value})});
+        if(r.ok) return dialog.close('ok');
+        error.textContent=(await r.json()).error || 'Incorrect password';
+      } catch { error.textContent='Could not sign in. Try again.'; }
+      error.hidden=false;
+      field.value='';
+      field.focus();
+    };
+    dialog.showModal();
+  });
+  return loginPending;
+}
+async function run(name, ...args) {
+  const r = await fetch('/api/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });
+  if (r.status === 401) { await askLogin(); return run(name, ...args); }
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.result;
+}
+function toast(msg, isError = false) {
+  const t = $('toast');
+  (modal.open ? modal : document.body).append(t); t.textContent = msg; t.style.background = isError ? '#991b1b' : '#132a1d';
+  t.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 3200);
+}
+function editedBadge(flag) { return flag ? '<span class="edited-tag">edited</span>' : ''; }
+function deriveSerialFromPlate(plate) {
+  const m = /(\d{3})$/.exec(String(plate || '').trim()) || /(\d+)$/.exec(String(plate || '').trim());
+  return m ? m[1].slice(-3).padStart(3, '0') : '';
+}
+
+function setModal(html, kind = '') {
+  version++;
+  modal.className = kind;
+  document.body.append($('toast'));
+  modal.innerHTML = html;
+  modal.querySelectorAll('.mode-pill').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+  modal.querySelector('.modal-body')?.scrollTo(0,0);
+  modal.querySelector('.modal-head button')?.focus({preventScroll:true});
+}
+function closeModal() {
+  version++;
+  document.body.append($('toast'));
+  modal.close();
+  modal.replaceChildren();
+}
+modal.addEventListener('cancel', e => { e.preventDefault(); closeModal(); });
+modal.addEventListener('click', e => {
+  if (e.target !== modal) return;
+  const r = modal.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeModal();
+});
+function header(title, subtitle = '', step = '') {
+  return `<header class="modal-head"><div><h2 id="sheet-title">${esc(title)} ${step ? `<span class="step">${step}</span>` : ''}</h2>
+    ${subtitle ? `<code>${esc(subtitle)}</code>` : ''}</div><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('close')}</button></header>`;
+}
+function actions(label, back = 'closeModal()', cancel = 'Cancel', danger = false) {
+  return `<footer class="form-actions"><button type="button" class="btn btn-secondary" onclick="${back}">${cancel}</button>
+    <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}">${label}</button></footer>`;
+}
+function setContent(markup) {
+  $('view').innerHTML = markup;
+  document.body.classList.toggle('profile',state.view === 'profile');
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active', b.dataset.view === (state.view === 'profile' ? 'orders' : state.view)));
+}
+async function refreshApp(notify = false) {
+  try {
+    state.data = await run('getBootstrap');
+    const name = state.data.settings.businessName || 'Siddharth Agro';
+    $('brand-name').textContent = name === 'Siddharth Agriculture and Engineering Works' ? 'Siddharth Agro' : name;
+    $('brand-name').title = name;
+    $('brand-mark').textContent = name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+    await showView(state.view, false);
+    if (notify) toast('Updated');
+  } catch (e) {
+    if (!state.data) setContent(`<div class="empty">${esc(e.message)}<button class="btn btn-secondary" onclick="refreshApp()">Retry</button></div>`);
+    toast(e.message,true);
+  }
+}
+async function showView(view, reset = true) {
+  if (!state.data) return;
+  const request = ++version;
+  if (view === 'registries') state.registries = await run('getRegistries');
+  if (view === 'payments') state.payLogs = await run('getPaymentLogs');
+  if (view === 'profile') {
+    const detail = await run('getOrderDetail',state.selected.order.orderId);
+    if (request !== version) return;
+    state.selected = detail;
+  }
+  if (request !== version) return;
+  state.view = view;
+  if (reset) window.scrollTo(0,0);
+  const views = {dashboard:renderDashboard,orders:renderOrders,settings:renderSettingsView,payments:renderPaymentLogsView,registries:renderRegistriesView,profile:renderProfile};
+  views[view]();
+}
+function badge(o) {
+  return `<span class="status ${o.status === 'Delivered' ? 'delivered' : ''}">${esc(o.status)}</span>`;
+}
+function menu(o, profile=false) {
+  const id = esc(o.orderId);
+  return `<details class="menu">
+    <summary aria-label="Actions for ${esc(o.customerName)}">${icon('more_vert')}</summary>
+    <div class="popover">
+      <button onclick="editOrder('${id}')">${icon('edit')}Edit Booking</button>
+      ${issued(o) ? `<button onclick="printInvoice('${id}')">${icon('receipt_long')}View Invoice</button>`
+       : `<button onclick="openInvoiceModal('${id}')">${icon('receipt_long')}Create Invoice</button>`}
+      <button onclick="showUpload('${id}')">${icon('photo_camera')}Upload Photo</button>
+      ${profile ? `<button onclick="selectTab('audit')">${icon('history')}History</button>` : ''}
+      <button class="negative" onclick="deleteOrderPrompt('${id}')">${icon('delete')}Delete Customer</button>
+    </div></details>`;
+}
+document.addEventListener('click', e => {
+  document.querySelectorAll('.menu[open]').forEach(m => {
+    if (!m.querySelector('summary').contains(e.target)) m.open=false;
+  });
+});
+document.addEventListener('toggle', e => {
+  const menu = e.target;
+  if (!menu.matches('.menu') || !menu.open) return;
+  const rect = menu.getBoundingClientRect();
+  const height = menu.querySelector('.popover').offsetHeight + 10;
+  const footer = document.querySelector('nav').getBoundingClientRect();
+  const bottom = footer.top > 0 && footer.bottom >= innerHeight - 1 ? footer.top : innerHeight;
+  menu.classList.toggle('above', rect.bottom + height > bottom && rect.top > height + 64);
+}, true);
+document.addEventListener('keydown',e=>{
+  if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m=>m.open=false);
+});
+function orderCard(o, open=false) {
+  const delivered = o.status === 'Delivered', id = esc(o.orderId);
+  const date = esc(dateText(delivered ? o.deliveryDate : o.expectedDeliveryDate));
+  return `<article class="card customer-row">
+    ${menu(o)}
+    <details class="booking" ${open ? 'open':''}>
+      <summary>
+        <span class="row"><code class="chip">${esc(o.customerId)}</code>${editedBadge(o.edited)}${badge(o)}${icon('expand_more')}</span>
+        <strong class="name" title="${esc(o.customerName)}">${esc(o.customerName)}</strong>
+        <span class="machine">${esc(o.machine)}</span>
+        <span class="row compact"><span>${icon('event')} ${date}</span><b class="${o.balanceDue>0?'negative':'positive'}">Due: ${amount(o.balanceDue)}</b></span>
+      </summary>
+      <div class="expanded">
+        <div class="row inset"><span>${icon('event')} ${delivered?'Delivered':'Expected Delivery'}</span><b>${date}</b></div>
+        <div class="inset amounts"><div><small>Paid</small><b class="positive">${amount(o.totalPaid)}</b></div>
+          <div><small>Total</small><b>${amount(o.totalBill)}</b></div>
+          <div><small>Balance Due</small><b class="negative">${amount(o.balanceDue)}</b></div></div>
+        <div class="numbers inset">
+          <span title="Invoice">${icon('receipt_long')} ${numberText(o.invoiceNumber)}</span>
+          <span title="Plate number">${icon('tag')} ${numberText(o.plateNumber)}</span>
+          <span>S/N ${numberText(o.serialNumber)}</span>
+        </div>
+        <div class="pair"><button class="btn btn-secondary" onclick="openOrder('${id}')">View Profile</button>
+        <button class="btn btn-primary" onclick="openDelivery('${id}')">${icon('local_shipping')}${delivered?'Edit Delivery':'Deliver'}</button></div>
+      </div>
+    </details></article>`;
+}
+function newButton() {
+  return `<button class="btn btn-primary mobile" onclick="startNewBooking()">${icon('add')}New Booking</button>`;
+}
+function renderDashboard() {
+  const {summary:d,orders,suggestions:s} = state.data;
+  const upcoming = orders.filter(o=>o.status!=='Delivered').slice(0,6);
+  setContent(`<header class="dashboard-head">
+    <div class="page-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div>${newButton()}</div>
+    <div class="inset next"><span>Next Inv: <code>${esc(s.invoiceNumber)}</code></span><span>Next Plate: <code>${esc(s.plateNumber)}</code></span></div>
+    </header>
+    <div class="overview">
+      <section class="card finance">
+        <div class="pair"><div><small>Total Collected</small><strong class="positive">${money(d.totalCollected)}</strong></div>
+        <div><small>Total Pending</small><strong class="negative">${money(d.outstanding)}</strong></div></div>
+        <div class="row"><small>Total Orders (${d.totalOrders})</small><b>${money(orders.reduce((s,o)=>s+o.totalBill,0))}</b></div>
+      </section>
+      <section class="counts">${['Bookings','Pending','Delivered'].map((label,i)=>`<div class="card"><strong>${[d.totalOrders,d.pending,d.delivered][i]}</strong><small>${label}</small></div>`).join('')}</section>
+    </div>
+    <div class="row section-title"><h2>Upcoming Deliveries</h2><button class="link" onclick="state.search='';showView('orders')">All Orders ${icon('chevron_right')}</button></div>
+    <div class="order-list">${upcoming.map((o,i)=>orderCard(o,i===0)).join('') || '<div class="empty">No pending bookings.</div>'}</div>`);
+}
+function renderOrders() {
+  setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
+    <div class="filters"><input type="search" aria-label="Search orders" placeholder="Search name, ID, phone, plate, S/N or invoice" value="${esc(state.search)}" oninput="state.search=this.value;filterOrders()">
+    ${quickInvoiceButton()}</div><div class="order-list" id="orders"></div>`);
+  filterOrders();
+}
+function filterOrders() {
+  const q=state.search.trim().toLowerCase();
+  const items=state.data.orders.filter(o=>[o.customerName,o.customerId,o.mobile,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
+  $('orders').innerHTML = items.map(o=>orderCard(o)).join('') || '<div class="empty">No matching orders.</div>';
+}
+
+async function openOrder(id, tab='summary') {
+  const request = ++version;
+  const detail = await run('getOrderDetail',id);
+  if (request !== version) return;
+  if (state.view !== 'profile') {
+    state.previous=state.view;
+    state.scroll=window.scrollY;
+  }
+  state.selected=detail;
+  state.view='profile';
+  state.detailTab=tab;
+  window.scrollTo(0,0);
+  renderProfile();
+}
+async function backFromProfile() {
+  await showView(state.previous || 'orders');
+  window.scrollTo(0,state.scroll || 0);
+}
+async function afterSave(detail, tab='summary') {
+  closeModal();
+  if(state.view !== 'profile') {
+    state.previous=state.view;
+    state.scroll=window.scrollY;
+  }
+  state.view='profile';
+  state.selected=detail;
+  state.detailTab=tab;
+  renderProfile();
+  window.scrollTo(0,0);
+  state.data=await run('getBootstrap');
+}
+async function selectTab(tab) {
+  const d=state.selected;
+  if (tab==='audit' && !d.audit) d.audit=await run('getOrderAudit',d.order.orderId);
+  if (state.view !== 'profile' || state.selected!==d) return;
+  state.detailTab=tab;
+  renderProfile();
+}
+function renderProfile() {
+  const d=state.selected, {order:o,customer:c,totals:t}=d, id=esc(o.orderId);
+  const percent=o.totalBill ? Math.round(t.totalPaid/o.totalBill*100) : 0;
+  const tel=esc(String(c.Mobile).replace(/[^+0-9]/g,''));
+  const count=d.payments.length;
+  const tabs=[['summary','Details'],['payments',`Payments (${count})`],['documents',`Docs (${d.documents.length})`]];
+  const breakdown=[['Initial Advance',t.advanceInitial],['Other Payments',t.otherPayments],['Total Advance',t.totalAdvance]];
+  if(t.deliveryPayment) breakdown.push(['Delivery Payment',t.deliveryPayment]);
+  setContent(`<header class="profile-head">
+      <button class="icon-btn" aria-label="Back" onclick="backFromProfile()">${icon('arrow_back')}</button>
+      <div><h2>Customer Profile</h2><code>Order ${esc(o.customerId)}</code></div>
+      <div class="profile-actions">
+        <button class="btn btn-secondary" ${issued(o)?'disabled title="Invoice already issued"':''} onclick="openInvoiceModal('${id}')">${icon('receipt_long')}Invoice</button>
+        <button class="btn btn-secondary" onclick="openPayment()">${icon('add')} Payment</button>
+        <button class="btn btn-primary" onclick="openDelivery('${id}')">${icon('local_shipping')}${o.status==='Delivered'?'Edit Delivery':'Deliver'}</button>
+      </div>${menu(o,true)}
+    </header>
+    <div class="profile-grid">
+      <div class="stack">
+        <section class="hero"><h1>${esc(c.Name)}</h1><p>${esc(o.machine)}</p>
+          <div class="row">${badge(o)}<a class="call" href="tel:${tel}">${icon('call')} Call</a></div></section>
+        <section class="card finance breakdown">
+          <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
+          <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
+          <progress max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Payment progress"></progress>
+          <div class="row"><small class="positive">${money(t.totalPaid)} paid (${percent}%)</small><small>${count} payment${count===1?'':'s'}</small></div>
+          <div class="lines">${breakdown.map(([label,val])=>`<div class="row ${label==='Total Advance'?'emphasis':''}"><span>${label}</span><span>${money(val)}</span></div>`).join('')}</div>
+        </section>
+      </div>
+      <div class="stack">
+        <div class="tabs">${tabs.map(([tab,label])=>`<button class="${state.detailTab===tab?'active':''}" onclick="selectTab('${tab}')">${label}</button>`).join('')}</div>
+        ${profilePanel(d,tel)}
+      </div>
+    </div>`);
+}
+function profilePanel(d,tel) {
+  const o=d.order,c=d.customer,id=esc(o.orderId);
+  const panel=(title,action,body)=>`<section class="panel card"><header class="row"><h3>${title}</h3>${action}</header>${body}</section>`;
+  if (state.detailTab==='payments') {
+    return panel('Payment History',`<button class="link" onclick="openPayment()">${icon('add')}Add Payment</button>`,
+      d.payments.map(p=>`<button class="item" title="Edit payment" onclick="openEditPayment('${esc(p.PaymentId)}')">
+        ${icon('check_circle')}<span>${esc(p.PaymentType==='Advance'?'Initial Advance':p.PaymentType)} ${editedBadge(p.Edited==='Yes')}
+        <small>${esc(dateText(p.PaymentDate))} · ${p.lines.map(l=>esc(l.Mode)).join(' / ')}</small>
+        ${p.Note ? `<small>${esc(p.Note)}</small>`:''}</span><b class="positive">${money(p.TotalAmount)}</b>${icon('edit')}</button>`).join('') || '<div class="empty">No payments yet.</div>');
+  }
+  if(state.detailTab==='documents') {
+    const upload=`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
+    if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
+    return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(doc.FileId)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
+  }
+  if(state.detailTab==='audit') return panel('History','',(d.audit || []).map(a=>`<div class="item">${icon('history')}<span>${esc(a.Action)}<small>${esc(a.CreatedAt)}</small></span></div>`).join('') || '<div class="empty">No history yet.</div>');
+  const entries=[
+    ['call','Mobile Number',c.Mobile,`<a href="tel:${tel}" class="call">Call</a>`],
+    ['event','Expected Delivery',dateText(o.expectedDeliveryDate)],
+    ['local_shipping','Actual Delivery Date',o.deliveryDate?dateText(o.deliveryDate):'Not delivered yet'],
+    ['confirmation_number','Voucher Applied',o.voucher],
+    ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
+    ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:''],
+    ['tag','Plate No.',o.plateNumber || 'Not Issued'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
+    ['event','Date of Visit',dateText(o.dateOfVisit)],['person','Reference',c.Reference],
+    ['notes','Remarks',o.remarks],['notes','Delivery Remarks',o.deliveryRemarks]
+  ];
+  return panel('Booking Details',`<button class="link" onclick="editOrder('${id}')">${icon('edit')} Edit</button>`,
+    entries.filter(x=>x[2]).map(([symbol,label,value,action])=>`<div class="item">${icon(symbol)}<span><small>${label}</small>${esc(value)}</span>${action||''}</div>`).join(''));
+}
+
+function startNewBooking() {
+  if (!state.data) return;
+  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: today(), voucher: 'No', totalBill: state.data.settings.defaultTotalBill || 149000 };
+  renderBookingView();
+}
+
+async function editOrder(orderId) {
+  const request=++version;
+  const d = await run('getOrderDetail', orderId);
+  if (request!==version) return;
+  state.bookingDraft = {
+    step: 1, orderId, customerId: d.customer.CustomerId, machine: d.order.machine, dateOfVisit: d.order.dateOfVisit,
+    customerName: d.customer.Name, reference: d.customer.Reference, mobile: d.customer.Mobile, pinCode: d.customer.PinCode,
+    address: d.customer.Address, expectedDeliveryDate: d.order.expectedDeliveryDate, voucher: d.order.voucher,
+    totalBill: d.order.totalBill, remarks: d.order.remarks
+  };
+  renderBookingView();
+}
+
+function group(title, body, hint='') {
+  return `<section class="card stack"><div class="row group-title"><h3>${title}</h3><small>${hint}</small></div>${body}</section>`;
+}
+function input(label,name,value='',attributes='',type='text') {
+  return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${attributes}></label>`;
+}
+function noteBox(name,value,placeholder) {
+  return `<label>${name==='address'?'Address *':name==='deliveryRemarks'?'Delivery Remarks':'Remarks'}
+    <textarea name="${name}" placeholder="${placeholder}" ${name==='address'?'required':''}>${esc(value)}</textarea></label>`;
+}
+function renderBookingView() {
+  const d=state.bookingDraft, editing=!!d.orderId, settings=state.data.settings;
+  const machines=[...new Set([...settings.machines,d.machine].filter(Boolean))];
+  const schedule=group('Machine &amp; Schedule',`
+    <label>Machine *<select name="machine" required>${machines.map(m=>`<option ${m===d.machine?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
+    ${input('Customer ID *<small class="hint">Auto-assigned</small>','customerId',d.customerId,'readonly')}
+    <div class="pair">${input('Date of Visit *','dateOfVisit',d.dateOfVisit,'required','date')}${input('Expected Delivery *','expectedDeliveryDate',d.expectedDeliveryDate,'required','date')}</div>`,'* Required');
+  const customer=group('Customer Details',`
+    ${input('Full Name *','customerName',d.customerName,'required placeholder="First, middle &amp; last name"')}
+    <div class="pair">${input('Mobile No. *','mobile',d.mobile,'required placeholder="10-digit number"','tel')}
+    ${input('Pin Code *','pinCode',d.pinCode,'required inputmode="numeric" placeholder="6-digit PIN"')}</div>
+    ${noteBox('address',d.address,'Village, taluka or nearby landmark')}
+    ${input('Reference','reference',d.reference,'placeholder="Referred by (optional)"')}`);
+  const voucher=group('Voucher &amp; Remarks',`
+    <div><label>Voucher Applied *</label><div class="pair voucher">${['No','Yes'].map(v=>`<label><input type="radio" name="voucher" value="${v}" ${v===d.voucher?'checked':''}><span>${v}</span></label>`).join('')}</div></div>
+    ${noteBox('remarks',d.remarks,'Delivery notes or special instructions (optional)')}`);
+  setModal(header(editing?'Edit Booking':'New Booking','Customer ID · '+d.customerId,editing?'':'Step 1 of 2')+`
+    <form onsubmit="return submitStep1(event)">
+      <div class="modal-body split">${schedule}${customer}${voucher}</div>
+      ${actions(editing?'Save Changes':'Next: Advance Payment '+icon('arrow_forward'))}
+    </form>`,'wide');
+}
+async function submitStep1(e) {
+  e.preventDefault();
+  const fd=Object.fromEntries(new FormData(e.target));
+  const d=state.bookingDraft;
+  if(d.orderId) {
+    const result=await run('saveBooking',{...fd,orderId:d.orderId});
+    await afterSave(result);
+    return toast('Booking updated');
+  }
+  Object.assign(d,fd);
+  const locked=state.data.settings.lockTotalBill;
+  setModal(header('Advance Payment','Customer ID · '+d.customerId,'Step 2 of 2')+`
+    <form onsubmit="return submitNewWithAdvance(event)">
+      <div class="modal-body stack">
+        ${contextStrip(d)}
+        <div class="pair">${input('Total Bill (₹) *','totalBill',d.totalBill,'min="0" step="0.01" required '+(locked?'readonly':''),'number')}
+        ${input('Advance Date *','advanceDate',d.advanceDate || today(),'required','date')}</div>
+        ${payWidgetHtml('adv',d.advance || {},'advanceNote',d.advanceNote,true)}
+      </div>
+      ${actions('Save Booking &amp; Advance','backToBooking()','Back')}
+    </form>`);
+  updatePayWidget('adv');
+}
+function backToBooking() {
+  const f=modal.querySelector('form');
+  Object.assign(state.bookingDraft,Object.fromEntries(new FormData(f)),{advance:paymentInit(readPayWidget('adv').map(l=>({
+    Mode:l.mode, Amount:l.amount, UpiAccount:l.upiAccount, ChequeNumber:l.chequeNumber,BankName:l.bankName
+  })))});
+  renderBookingView();
+}
+async function submitNewWithAdvance(e) {
+  e.preventDefault();
+  const {advance,step,...data}=state.bookingDraft;
+  const payload={...data,...Object.fromEntries(new FormData(e.target)),advanceLines:readPayWidget('adv')};
+  await afterSave(await run('saveBooking', payload));
+  toast('Booking saved');
+}
+function contextStrip(o) {
+  return `<div class="row inset context"><span>${esc(o.customerName)}</span><small>${esc(o.machine)}</small></div>`;
+}
+function payWidgetHtml(p, init = {}, noteName='note', note='', optional=false) {
+  const upiOpts = (state.data.settings.upiAccounts || []).map(a => `<option value="${esc(a)}" ${a === init.upiAccount ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  return `<div class="stack payment" id="${p}-pw">
+    <div><label>Payment Mode ${optional ? "(optional)" : "*"}</label>
+    <div class="mode-pills">
+      <button type="button" class="mode-pill ${!init.upi && !init.cheque || init.cash ? 'active' : ''}" data-m="Cash" onclick="togglePM('${p}','Cash',this)">Cash</button>
+      <button type="button" class="mode-pill ${init.upi ? 'active' : ''}" data-m="UPI" onclick="togglePM('${p}','UPI',this)">UPI</button>
+      <button type="button" class="mode-pill ${init.cheque ? 'active' : ''}" data-m="Cheque" onclick="togglePM('${p}','Cheque',this)">Cheque</button>
+    </div></div>
+    <div id="${p}-b-Cash" class="mode-box" style="${!init.upi && !init.cheque || init.cash ? '' : 'display:none'}"><label>Cash Amount *</label><span class="currency"><input id="${p}-ca" type="number" min="0" step="0.01" value="${init.cash || ''}" oninput="updatePayWidget('${p}')"></span></div>
+    <div id="${p}-b-UPI" class="mode-box" style="${init.upi ? '' : 'display:none'}"><div class="form-grid"><div><label>UPI Amount *</label><span class="currency"><input id="${p}-ua" type="number" min="0" step="0.01" value="${init.upi || ''}" oninput="updatePayWidget('${p}')"></span></div><div><label>UPI Account *</label><select id="${p}-uacct"><option value="">Select…</option>${upiOpts}</select></div></div></div>
+    <div id="${p}-b-Cheque" class="mode-box" style="${init.cheque ? '' : 'display:none'}"><div class="form-grid"><div><label>Cheque No. *</label><input id="${p}-cn" value="${esc(init.chequeNumber || '')}"></div><div><label>Cheque Amount *</label><span class="currency"><input id="${p}-qa" type="number" min="0" step="0.01" value="${init.cheque || ''}" oninput="updatePayWidget('${p}')"></span></div><div class="full"><label>Bank Name (optional)</label><input id="${p}-bk" value="${esc(init.bankName || '')}"></div></div></div>
+    ${noteName ? input("Note",noteName,note,'placeholder="Booking advance or instalment note (optional)"') : ""}
+    <div class="live-bar"><small>Total Payment</small><strong id="${p}-tot">₹0.00</strong></div>
+  </div>`;
+}
+function togglePM(p, m, b) {
+  const active = b.classList.toggle('active');
+  b.setAttribute('aria-pressed',String(active));
+  const box = $(`${p}-b-${m}`);
+  box.style.display = active ? '' : 'none';
+  box.querySelectorAll('input,select').forEach(control => control.disabled = !active);
+  updatePayWidget(p);
+}
+function readPayWidget(p) {
+  const pw = $(`${p}-pw`), ms = [...pw.querySelectorAll('.mode-pill.active')].map(x => x.dataset.m), out = [];
+  if (ms.includes('Cash') && Number($(`${p}-ca`).value) > 0) out.push({ mode: 'Cash', amount: $(`${p}-ca`).value });
+  if (ms.includes('UPI') && Number($(`${p}-ua`).value) > 0) out.push({ mode: 'UPI', amount: $(`${p}-ua`).value, upiAccount: $(`${p}-uacct`).value });
+  if (ms.includes('Cheque') && Number($(`${p}-qa`).value) > 0) out.push({ mode: 'Cheque', amount: $(`${p}-qa`).value, chequeNumber: $(`${p}-cn`).value, bankName: $(`${p}-bk`).value });
+  return out;
+}
+function updatePayWidget(p) { const tot = readPayWidget(p).reduce((s, x) => s + Number(x.amount || 0), 0); $(`${p}-tot`).textContent = money(tot); }
+
+function paymentInit(lines) {
+  const init = { cash: 0, upi: 0, cheque: 0, upiAccount: '', chequeNumber: '', bankName: '' };
+  lines.forEach(l => {
+    if (l.Mode === 'Cash') init.cash += Number(l.Amount);
+    if (l.Mode === 'UPI') { init.upi += Number(l.Amount); init.upiAccount = l.UpiAccount; }
+    if (l.Mode === 'Cheque') { init.cheque += Number(l.Amount); init.chequeNumber = l.ChequeNumber; init.bankName = l.BankName; }
+  });
+  return init;
+}
+function openEditPayment(id) {
+  openPayment(state.selected.payments.find(p=>p.PaymentId===id));
+}
+function openPayment(p) {
+  const o=state.selected.order, type=p?.PaymentType || 'Other payment';
+  setModal(header(p?'Edit Payment':'Add Payment',`Order ${o.customerId} · ${type==='Advance'?'Initial Advance':type}`)+`
+    <form id="payment-form">
+      <div class="modal-body stack">
+        ${contextStrip(o)}
+        ${input('Date *','paymentDate',p?.PaymentDate || today(),'required','date')}
+        ${payWidgetHtml('pay',paymentInit(p?.lines || []),'note',p?.Note)}
+      </div>
+      ${actions(icon('check')+(p?'Save Changes':'Save Payment'))}
+    </form>`,'payment-sheet');
+  updatePayWidget('pay');
+  $('payment-form').onsubmit=async e=>{
+    e.preventDefault();
+    const payload={...Object.fromEntries(new FormData(e.target)),paymentType:type,orderId:o.orderId,paymentId:p?.PaymentId,lines:readPayWidget('pay')};
+    await afterSave(await run(p?'updatePayment':'savePayment',payload),'payments');
+    toast('Payment saved');
+  };
+}
+function numberFields(o, invoice=false) {
+  const s=state.data.suggestions, locked=issued(o);
+  const field=(label,key,fallback,attrs='')=> input(label+' *',key,o[key] || fallback,
+    locked && o[key] ? 'readonly' : 'required '+attrs);
+  return `<div class="pair">
+    ${field('Invoice No.','invoiceNumber',s.invoiceNumber)}
+    ${invoice ? input('Invoice Date *','invoiceDate',o.deliveryDate||today(),'required','date') : field('Serial No.','serialNumber',s.serialNumber)}
+    </div>
+    ${field('Plate No.','plateNumber',s.plateNumber,`oninput="this.form.serialNumber.value=deriveSerialFromPlate(this.value)"`)}
+    ${invoice ? field('Serial No.','serialNumber',s.serialNumber):''}`;
+}
+async function getFormOrder(id) {
+  const request=++version;
+  const s=await run('getBootstrap');
+  if(request!==version) return;
+  state.data=s;
+  const order = s.orders.find(o=>o.orderId===id);
+  if(!order) throw new Error('This order is no longer available. Refresh the list.');
+  return order;
+}
+async function openDelivery(orderId) {
+  const o=await getFormOrder(orderId);
+  if(!o) return;
+  const editing=o.status==='Delivered';
+  const delivery=group('Delivery Details',`
+    ${input('Delivery Date *','deliveryDate',o.deliveryDate || today(),'required','date')}
+    ${noteBox('deliveryRemarks',o.deliveryRemarks,'Delivery notes (optional)')}`);
+  const numbers=o.voucher==='Yes' || issued(o) ? group('Invoice &amp; Plate',numberFields(o),issued(o)?'Issued':'* Required'):'';
+  const payment=editing?'':group('Delivery Payment',payWidgetHtml('delp',{},'', '',true));
+  setModal(header(editing?'Edit Delivery':'Deliver Machine','Order '+o.customerId)+`
+    <form onsubmit="return submitDelivery(event,'${esc(orderId)}',${editing})">
+      <div class="modal-body stack">${contextStrip(o)}
+        <div class="delivery-layout"><div class="stack">${delivery}${numbers}</div>${payment}</div>
+      </div>
+      ${actions(icon('local_shipping')+(editing?'Save Changes':'Confirm Delivery'))}
+    </form>`,editing?'grouped':'grouped wide');
+}
+async function submitDelivery(e,orderId,isEdit) {
+  e.preventDefault();
+  const payload={orderId,isEdit,...Object.fromEntries(new FormData(e.target))};
+  if(!isEdit) payload.payment={lines:readPayWidget('delp')};
+  await afterSave(await run('saveDelivery',payload));
+  toast(isEdit?'Delivery updated':'Delivered!');
+}
+function deleteOrderPrompt(id) {
+  const o=state.data.orders.find(x=>x.orderId===id);
+  if(!o) return;
+  setModal(header('Delete Customer','Customer ID · '+o.customerId)+`
+    <form id="delete-form"><div class="modal-body stack">
+      <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers.</p>
+      ${input('App password','password','','autocomplete="current-password" required','password')}
+    </div>${actions('Delete Customer','closeModal()','Cancel',true)}</form>`);
+  $('delete-form').onsubmit=async e=>{
+    e.preventDefault();
+    await run('deleteCustomer',o.customerId,e.target.password.value);
+    closeModal();
+    if(state.view==='profile') state.view='orders';
+    state.selected=null;
+    await refreshApp();
+    toast('Customer deleted');
+  };
+}
+async function shrinkImage(file) {
+  if (!/^image\/(jpeg|png|webp)/.test(file.type)) return file;
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
+  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+}
+function showUpload(id) {
+  const o=state.data.orders.find(x=>x.orderId===id);
+  if(!o) return;
+  const photo=state.detailTab!=='documents' || state.view!=='profile';
+  setModal(header(photo?'Upload Photo':'Upload Document','Order '+o.customerId)+`
+    <form id="upload-form"><div class="modal-body stack">${contextStrip(o)}
+      <label>Category<select id="doc-cat">${['Delivery photo','Aadhaar','Subsidy form','Invoice','Other'].map(x=>`<option>${x}</option>`).join('')}</select></label>
+      <label>File *<input type="file" id="doc-file" required></label>
+    </div>${actions(icon('upload_file')+'Upload')}</form>`);
+  $('upload-form').onsubmit=async e=>{
+    e.preventDefault();
+    let file=$('doc-file').files[0];
+    const category=$('doc-cat').value;
+    try { file=await shrinkImage(file); } catch {}
+    const base64=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    await afterSave(await run('uploadDocument',{orderId:id,category,fileName:file.name,mimeType:file.type,base64}),'documents');
+    toast('Uploaded');
+  };
+}
+function quickInvoiceButton() {
+  return `<button class="btn btn-secondary" onclick="openQuickInvoiceModal()" ${state.data.orders.some(o=>!issued(o))?'':'disabled title="No orders awaiting an invoice"'}>${icon('receipt_long')}Invoice</button>`;
+}
+function openQuickInvoiceModal() {
+  const options=state.data.orders.map(o=>`<option value="${esc(o.orderId)}" ${issued(o)?'disabled':''}>${esc(o.customerName)} (${esc(o.customerId)})${issued(o)?' · Issued':''}</option>`);
+  setModal(header('Create Invoice')+`<form onsubmit="event.preventDefault();return openInvoiceModal($('qi-ord').value)">
+    <div class="modal-body"><label>Customer<select required id="qi-ord"><option value="">Select customer…</option>${options.join('')}</select></label></div>
+    ${actions('Continue '+icon('arrow_forward'))}</form>`);
+}
+async function openInvoiceModal(orderId) {
+  const o=await getFormOrder(orderId);
+  if(!o) return;
+  if(issued(o)) {
+    closeModal();
+    await openOrder(orderId);
+    return toast('Invoice already issued. Use View Invoice.');
+  }
+  setModal(header('Create Invoice','Order '+o.customerId)+`
+    <form id="invoice-form"><div class="modal-body stack">
+      ${contextStrip(o)}
+      ${group('Invoice Details',numberFields(o,true),'* Required')}
+      <p>Once issued, the invoice number, plate and serial number are fixed.</p>
+    </div>${actions(icon('receipt_long')+'Issue Invoice')}</form>`,'grouped');
+  $('invoice-form').onsubmit=async e=>{
+    e.preventDefault();
+    try {
+      const d=await run('generateInvoice',orderId,Object.fromEntries(new FormData(e.target)));
+      await afterSave(d);
+      await printInvoice(orderId);
+    } catch(error) {
+      if (/already issued/i.test(error.message)) {closeModal();await refreshApp();}
+      toast(error.message,true);
+    }
+  };
+}
+
+function renderSettingsView() {
+  const s = state.data.settings.raw || {};
+  const fields = state.data.settings.invoiceFields || [];
+  const fcfg = state.data.settings.invoiceFieldConfig || {};
+  setContent(`<div class="page-title"><div><h1>Settings</h1><p>Manage billing, machines, UPI accounts and invoice fields.</p></div></div>
+    <form class="card" onsubmit="return submitSettings(event)"><div class="form-grid">
+      <div><label>Default Total Bill Amount (₹)</label><input name="DefaultTotalBill" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
+      <div><label>Lock Total Bill on Form?</label><select name="LockTotalBill"><option value="Yes" ${(s.LockTotalBill || 'Yes') === 'Yes' ? 'selected' : ''}>Yes (Settings only)</option><option value="No" ${s.LockTotalBill === 'No' ? 'selected' : ''}>No</option></select></div>
+      <div><label>Business Name</label><input name="BusinessName" value="${esc(s.BusinessName || '')}"></div>
+      <div><label>Business Address</label><input name="BusinessAddress" value="${esc(s.BusinessAddress || '')}"></div>
+      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
+      <div><label>Plate Prefix</label><input name="PlatePrefix" value="${esc(s.PlatePrefix || 'GJ/8552/193')}"></div>
+      <div><label>Machines (one per line)</label><textarea name="Machines">${esc(s.Machines || '')}</textarea></div>
+      <div><label>UPI Accounts (one per line)</label><textarea name="UPIAccounts">${esc(s.UPIAccounts || '')}</textarea></div>
+      <div class="full"><label>Invoice fields — tick to show on invoice, then set the sheet cell it fills</label>
+        <div class="table-wrap"><table><thead><tr><th>Show</th><th>Field</th><th>Value cell</th><th>Label cell (cleared if hidden)</th></tr></thead><tbody>
+        ${fields.map(f => { const c = fcfg[f.key] || {}; return `<tr><td><input type="checkbox" class="fld-show" data-k="${f.key}" ${c.show !== false ? 'checked' : ''} style="width:auto"></td><td>${esc(f.label)}</td><td><input class="fld-cell" data-k="${f.key}" value="${esc(c.cell || f.cell)}" style="width:90px"></td><td><input class="fld-label" data-k="${f.key}" value="${esc(c.labelCell === undefined ? f.labelCell : c.labelCell)}" style="width:90px"></td></tr>`; }).join('')}
+        </tbody></table></div></div>
+    </div><div class="form-actions"><button class="btn btn-primary">Save Settings</button></div></form>`);
+}
+
+async function submitSettings(e) {
+  e.preventDefault();
+  const p = Object.fromEntries(new FormData(e.target).entries());
+  const re = /^[A-Z]{1,2}[0-9]{1,4}$/, cfg = {}, used = {};
+  for (const box of document.querySelectorAll('.fld-show')) {
+    const k = box.dataset.k;
+    const cell = document.querySelector('.fld-cell[data-k="' + k + '"]').value.trim().toUpperCase();
+    const label = document.querySelector('.fld-label[data-k="' + k + '"]').value.trim().toUpperCase();
+    if (cell && !re.test(cell)) return toast('Invalid cell for ' + k + ': ' + cell, true);
+    if (label && !re.test(label)) return toast('Invalid label cell for ' + k + ': ' + label, true);
+    if (box.checked && cell) {
+      if (used[cell]) return toast('Cell ' + cell + ' is used by two fields', true);
+      used[cell] = 1;
+    }
+    cfg[k] = { show: box.checked, cell: cell, labelCell: label };
+  }
+  p.InvoiceFieldConfig = JSON.stringify(cfg);
+  await run('saveSettings', p); await refreshApp(); toast('Settings saved!');
+}
+
+function renderPaymentLogsView() {
+  const rows = state.payLogs.map(p=>`
+    <button class="item" onclick="openOrder('${esc(p.OrderId)}','payments')">
+      ${icon('payments')}
+      <span class="record-name"><b>${esc(p.customerName)}</b><small>${esc(p.customerId)} · ${esc(dateText(p.PaymentDate))}</small></span>
+      <span class="payment-type">${esc(p.PaymentType)} ${editedBadge(p.Edited==='Yes')}
+      <small>${p.lines.map(l=>esc(l.Mode)+' '+amount(l.Amount)).join(' + ')}</small></span>
+      <b class="positive">${money(p.TotalAmount)}</b>
+    </button>`).join('');
+  setContent(`<div class="page-title"><h1>Payments</h1></div>
+    <section class="panel card logs"><header><h3>Payment History</h3><small>${state.payLogs.length} entries</small></header>
+      ${rows || '<div class="empty">No payments yet.</div>'}</section>`);
+}
+function renderRegistriesView() {
+  const r = state.registries;
+  const exported = new Set((r.exportedSerialNumbers || []).map(x=>String(x).toUpperCase()));
+  const downloaded = x=>exported.has(String(x.NumberId).toUpperCase());
+  const pending = r.serialNumbers.filter(x=>!downloaded(x)).length;
+  const tabs = {
+    plate:['Plate No.', r.plateNumbers, 'PlateNumber'],
+    serial:['S/N', r.serialNumbers, 'SerialNumber'],
+    inv:['Invoices', r.invoices, 'InvoiceNumber']
+  };
+  const [title,records,key] = tabs[state.regTab];
+  const rows=records.map(x=>{
+    const invoice=state.regTab==='inv', serial=state.regTab==='serial';
+    const action=invoice?'printInvoice':'openOrder';
+    return `<button class="item" onclick="${action}('${esc(x.OrderId)}')">
+      ${icon(invoice?'receipt_long':'tag')}
+      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId)} · ${esc(x.CustomerName)}</small></span>
+      ${invoice ? '<span class="link">View Invoice</span>' : serial ?
+        `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
+        `<small>${esc(x.Source)}</small>`}
+    </button>`;
+  }).join('');
+  setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
+    <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
+    <section class="card panel registry"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
+    ${state.regTab==='serial' ? `<button class="btn btn-primary btn-sm" onclick="downloadSerialBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
+    ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
+}
+async function downloadSerialBatch(button) {
+  const r = state.registries || {}, exported = new Set((r.exportedSerialNumbers || []).map(x => String(x).toUpperCase()));
+  const rows = r.serialNumbers.filter(x => !exported.has(String(x.NumberId).toUpperCase()));
+  const values = rows.map(x => String(x.SerialNumber));
+  const ids = rows.map(x => String(x.NumberId));
+  if (!values.length) return toast('No new serial numbers to download');
+  try {
+    button.disabled = true;
+    await run('markSerialNumbersExported', ids);
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Serial Numbers"><Table><Row><Cell><Data ss:Type="String">Serial No</Data></Cell></Row>${values.map(x => `<Row><Cell><Data ss:Type="String">${esc(x)}</Data></Cell></Row>`).join('')}</Table></Worksheet></Workbook>`;
+    const url = URL.createObjectURL(new Blob([xml], { type: 'application/vnd.ms-excel' }));
+    const a = document.createElement('a'); a.href = url; a.download = `serial-numbers-${new Date().toISOString().slice(0,10)}.xls`; a.click(); URL.revokeObjectURL(url);
+    state.registries = await run('getRegistries'); if (state.view === 'registries') renderRegistriesView(); toast(`${values.length} serial numbers downloaded`);
+  } catch (e) { toast(e.message, true); }
+  finally { button.disabled = false; }
+}
+
+document.addEventListener('DOMContentLoaded', () => { setTheme(localStorage.getItem('customer-orders-theme') || 'light'); refreshApp(); });
+
+async function printInvoice(orderId) {
+  const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
+  let rows = '';
+  for (let i = 1; i <= r.rows; i++) {
+    rows += '<tr>' + cols.map(c => {
+      const x = r.cells[c + i];
+      const st = x ? 'padding:5px 8px;' + (x.b ? 'font-weight:700;' : '') + (x.big ? 'font-size:20px;' : '') + (x.h ? 'background:#e8f6ed;' : '') + (x.bd ? 'border:1px solid #333;' : '') : 'padding:5px 8px;';
+      return '<td style="' + st + '">' + (x && x.t ? esc(x.t) : '&nbsp;') + '</td>';
+    }).join('') + '</tr>';
+  }
+  setModal(header('Invoice #'+r.invoiceNumber)+`
+    <div class="modal-body"><div id="inv-print"><table style="table-layout:fixed;min-width:720px">
+      <colgroup>${r.widths.map(w=>`<col style="width:${w}px">`).join('')}</colgroup>${rows}</table></div></div>
+    <footer class="form-actions"><button class="btn btn-secondary" onclick="toggleInvoiceZoom(this)">Zoom in</button>
+    <button class="btn btn-primary" onclick="window.print()">${icon('print')}Print / Save as PDF</button></footer>`,'print-sheet');
+  const preview = $('inv-print');
+  const resize = new ResizeObserver(()=>{
+    if (!preview.isConnected) return resize.disconnect();
+    const scale = Math.min(1, preview.clientWidth / r.widths.reduce((sum,w)=>sum+w,0));
+    preview.style.setProperty('--fit',scale);
+    modal.querySelector('.form-actions .btn-secondary').hidden = scale >= 1;
+  });
+  resize.observe(preview);
+}
+function toggleInvoiceZoom(button) {
+  const zoomed=$('inv-print').classList.toggle('zoomed');
+  button.textContent=zoomed?'Fit page':'Zoom in';
+}
+
+// Only one save at a time, even on slow mobile connections.
+document.addEventListener('submit', async event => {
+  const form = event.target;
+  if (!form.onsubmit) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (form.dataset.busy) return;
+  const button = form.querySelector('.form-actions .btn:last-child');
+  form.dataset.busy = 'true';
+  if (button) button.disabled=true;
+  try {
+    await form.onsubmit.call(form, event);
+  } catch(error) {
+    toast(error.message,true);
+  } finally {
+    delete form.dataset.busy;
+    if (button) button.disabled=false;
+  }
+},true);
