@@ -77,6 +77,22 @@ body{margin:0;background:radial-gradient(1200px 380px at 50% -120px,#d9efe0 0,tr
 .amount-row b{font-size:15px}
 .negative{color:var(--danger)}
 .order-actions{display:flex;justify-content:space-between;align-items:center;border-top:1px dashed #d3e0d7;padding-top:10px}
+.customer-row{padding:0;overflow:hidden}
+.customer-row summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px}
+.customer-row summary::-webkit-details-marker{display:none}
+.customer-row summary:after{content:'⌄';color:var(--muted);font-size:18px;margin-left:2px}
+.customer-row[open] summary:after{content:'⌃'}
+.customer-heading{min-width:0;flex:1}
+.customer-heading strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.customer-heading small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.customer-expanded{padding:0 14px 14px}
+.customer-numbers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 10px}
+.customer-numbers div{padding:9px;background:var(--soft-surface);border:1px solid var(--line);border-radius:12px;min-width:0}
+.customer-numbers small{display:block;color:var(--muted);font-size:10px}
+.customer-numbers b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.customer-subline{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;margin-bottom:10px}
+.detail-hero h2{overflow-wrap:anywhere}
+
 .action-icons{display:flex;gap:6px}
 .filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
 .filters input{flex:1;min-width:200px;border-radius:14px;padding:11px 14px;box-shadow:var(--shadow-sm)}
@@ -153,6 +169,20 @@ tbody tr:hover{background:#f0f8f3}
   .page-title h1{font-size:22px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+:root[data-theme='light']{--soft-surface:#f6faf7}
+:root[data-theme='dark']{--ink:#e6eee9;--muted:#9aada1;--line:#303c34;--canvas:#101512;--green-pale:#173b27;--soft-surface:#1c2520;--shadow-sm:0 2px 12px rgba(0,0,0,.24);--shadow:0 18px 40px rgba(0,0,0,.5);color-scheme:dark}
+:root[data-theme='dark'] body{background:var(--canvas);color:var(--ink)}
+:root[data-theme='dark'] .card,:root[data-theme='dark'] .metric,:root[data-theme='dark'] .table-wrap,:root[data-theme='dark'] .modal,:root[data-theme='dark'] .modal-head,:root[data-theme='dark'] .bottom-nav,:root[data-theme='dark'] .empty{background:#191f1b;color:var(--ink);border-color:var(--line)}
+:root[data-theme='dark'] .kv,:root[data-theme='dark'] .mode-box,:root[data-theme='dark'] .toggle-btn,:root[data-theme='dark'] .mode-pill,:root[data-theme='dark'] .tabs button{background:#202923;color:var(--ink);border-color:var(--line)}
+:root[data-theme='dark'] input,:root[data-theme='dark'] select,:root[data-theme='dark'] textarea{background:#202923;color:var(--ink);border-color:#3a4a3e}
+:root[data-theme='dark'] label{color:#c6d4ca}
+:root[data-theme='dark'] th{background:#202923;color:var(--muted)}
+:root[data-theme='dark'] tbody tr:nth-child(even){background:#1c2420}
+:root[data-theme='dark'] tbody tr:hover{background:#243229}
+:root[data-theme='dark'] .btn-secondary,:root[data-theme='dark'] .icon-btn{background:#202923;color:var(--ink);border-color:#3a4a3e}
+:root[data-theme='dark'] .tabs button.active{background:var(--green);color:#fff}
+:root[data-theme='dark'] .order-actions{border-color:var(--line)}
+
 
 @media print{
   body *{visibility:hidden!important}
@@ -177,6 +207,7 @@ tbody tr:hover{background:#f0f8f3}
         <button class="btn btn-secondary btn-sm" onclick="openQuickInvoiceModal()" aria-label="Invoice">🧾<span class="lbl">Invoice</span></button>
         <button class="btn btn-secondary btn-sm" onclick="showView('settings')" aria-label="Settings">⚙<span class="lbl">Settings</span></button>
         <button class="btn btn-primary btn-sm" onclick="startNewBooking()" aria-label="New booking">＋<span class="lbl">Booking</span></button>
+        <button class="icon-btn" id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle light or dark mode">☾</button>
         <button class="icon-btn" onclick="refreshApp()" aria-label="Refresh">↻</button>
       </div>
     </header>
@@ -193,6 +224,8 @@ tbody tr:hover{background:#f0f8f3}
   <div id="toast"></div>
   <script>
 const state = { data: null, view: 'dashboard', filter: 'all', search: '', selected: null, detailTab: 'summary', bookingDraft: null, registries: null, regTab: 'plate', payLogs: [] };
+function setTheme(theme) { document.documentElement.dataset.theme = theme; localStorage.setItem('customer-orders-theme', theme); const b = $('theme-toggle'); if (b) { b.textContent = theme === 'dark' ? '☀' : '☾'; b.title = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'; } }
+function toggleTheme() { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); }
 const $ = (id) => document.getElementById(id);
 const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -258,30 +291,12 @@ function render() {
 
 function orderCard(o) {
   const del = o.status === 'Delivered';
-  return `<article class="card order-card">
-    <div class="order-card-top" onclick="openOrder('${esc(o.orderId)}')" style="cursor:pointer">
-      <div>
-        <div class="order-name">${del ? '<span class="green-tick">✓</span>' : ''}${esc(o.customerName)} ${editedBadge(o.edited)}</div>
-        <div class="order-meta">${esc(o.customerId)} · ${esc(o.machine)} · ${esc(o.mobile)}</div>
-      </div>
-      <span class="status ${del ? 'delivered' : 'booked'}">${esc(o.status)}</span>
-    </div>
-    <div class="amount-row" onclick="openOrder('${esc(o.orderId)}')" style="cursor:pointer">
-      <div><small>${del ? 'Delivered' : 'Expected Delivery'}</small><b>${esc(del ? o.deliveryDate : o.expectedDeliveryDate)}</b></div>
-      <div><small>Advance + Other</small><b>${money(o.totalAdvance)}</b></div>
-      <div style="text-align:right"><small>Paid / Total</small><b>${money(o.totalPaid)} / ${money(o.totalBill)}</b></div>
-    </div>
-    <div class="order-actions">
-      <button class="btn btn-secondary btn-sm" onclick="openOrder('${esc(o.orderId)}')">Profile</button>
-      <div class="action-icons">
-        <button class="icon-btn" title="Delete" onclick="deleteOrderPrompt('${esc(o.orderId)}')">🗑</button>
-        <button class="icon-btn" title="Edit" onclick="editOrder('${esc(o.orderId)}')">✎</button>
-        <button class="icon-btn" title="Deliver" onclick="openDelivery('${esc(o.orderId)}')">✈</button>
-        <button class="icon-btn" title="Documents" onclick="openOrder('${esc(o.orderId)}','documents')">📷</button>
-        <button class="icon-btn" title="Invoice" onclick="openInvoiceModal('${esc(o.orderId)}')">🧾</button>
-      </div>
-    </div>
-  </article>`;
+  return `<details class="card customer-row">
+    <summary><span class="customer-heading"><strong>${esc(o.customerName)} ${editedBadge(o.edited)}</strong><small>${esc(o.customerId)} · ${esc(o.machine)} · ${esc(o.mobile)}</small></span><span class="status ${del ? 'delivered' : 'booked'}">${esc(o.status)}</span></summary>
+    <div class="customer-expanded"><div class="customer-numbers"><div><small>Invoice</small><b>${esc(o.invoiceNumber || 'Not Issued')}</b></div><div><small>Plate No.</small><b>${esc(o.plateNumber || 'Not Issued')}</b></div><div><small>Serial No.</small><b>${esc(o.serialNumber || 'Not Issued')}</b></div></div>
+    <div class="customer-subline"><span>${del ? 'Delivered' : 'Expected'}: ${esc(del ? o.deliveryDate : o.expectedDeliveryDate)}</span><span>Due: <b class="negative">${money(o.balanceDue)}</b></span></div>
+    <div class="order-actions"><button class="btn btn-secondary btn-sm" onclick="openOrder('${esc(o.orderId)}')">View Profile</button><div class="action-icons"><button class="icon-btn" title="Delete customer" onclick="deleteOrderPrompt('${esc(o.orderId)}')">🗑</button><button class="icon-btn" title="Edit" onclick="editOrder('${esc(o.orderId)}')">✎</button><button class="icon-btn" title="Deliver" onclick="openDelivery('${esc(o.orderId)}')">✈</button><button class="icon-btn" title="Invoice" onclick="openInvoiceModal('${esc(o.orderId)}')">🧾</button></div></div></div>
+  </details>`;
 }
 
 function renderDashboard() {
@@ -562,8 +577,13 @@ async function submitDelivery(e, orderId, isEdit) {
 }
 
 async function deleteOrderPrompt(orderId) {
-  if (!confirm('Archive/Delete this order?')) return;
-  await run('archiveOrder', orderId); closeModal(); await refreshApp(); toast('Order archived');
+  const o = state.data.orders.find(x => x.orderId === orderId);
+  if (!o) return;
+  setModal(`<header class="modal-head"><h2>Delete customer</h2><button class="icon-btn" onclick="closeModal()">✕</button></header><form class="modal-body" onsubmit="confirmDeleteCustomer(event,'${esc(o.customerId)}')"><p>Enter your app password to permanently delete <b>${esc(o.customerName)}</b>, including invoices, serial/plate numbers, payments and documents linked to this customer.</p><label>App password</label><input type="password" name="password" autocomplete="current-password" required><div class="form-actions"><button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-danger">Delete customer</button></div></form>`);
+}
+async function confirmDeleteCustomer(e, customerId) {
+  e.preventDefault(); const password = e.currentTarget.password.value;
+  try { const result = await run('deleteCustomer', customerId, password); closeModal(); await refreshApp(); if (state.view === 'registries') { state.registries = await run('getRegistries'); render(); } toast(`Customer deleted${result.deletedOrders > 1 ? ` · ${result.deletedOrders} bookings removed` : ''}`); } catch (err) { toast(err.message, true); }
 }
 
 async function shrinkImage(file) {
@@ -672,19 +692,36 @@ function renderPaymentLogsView() {
 }
 
 function renderRegistriesView() {
-  const r = state.registries || { plateNumbers: [], serialNumbers: [], invoices: [] };
-  $('view').innerHTML = `<div class="page-title"><div><h1>S/N, Plate & Invoice Sheets</h1></div></div>
+  const r = state.registries || { plateNumbers: [], serialNumbers: [], invoices: [], exportedSerialNumbers: [] };
+  const exported = new Set((r.exportedSerialNumbers || []).map(x => String(x).toUpperCase()));
+  const pendingSerials = r.serialNumbers.filter(x => !exported.has(String(x.NumberId).toUpperCase()));
+  $('view').innerHTML = `<div class="page-title"><div><h1>S/N, Plate & Invoice Sheets</h1><p>Track assigned numbers and export serial number batches.</p></div></div>
     <div class="tabs"><button class="${state.regTab === 'plate' ? 'active' : ''}" onclick="state.regTab='plate';renderRegistriesView()">Plate No. (${r.plateNumbers.length})</button>
     <button class="${state.regTab === 'serial' ? 'active' : ''}" onclick="state.regTab='serial';renderRegistriesView()">S/N No. (${r.serialNumbers.length})</button>
     <button class="${state.regTab === 'inv' ? 'active' : ''}" onclick="state.regTab='inv';renderRegistriesView()">Invoices (${r.invoices.length})</button></div>
-    <div class="table-wrap"><table><thead><tr><th>Number</th><th>Customer</th><th>Source</th></tr></thead><tbody>${
+    ${state.regTab === 'serial' ? `<div class="page-title"><p>${pendingSerials.length} not yet downloaded</p><button class="btn btn-primary" onclick="downloadSerialBatch()" ${pendingSerials.length ? '' : 'disabled'}>Download XLS (${pendingSerials.length})</button></div>` : ''}
+    <div class="table-wrap"><table><thead><tr><th>Number</th><th>Customer</th><th>Source / Export Status</th></tr></thead><tbody>${
       (state.regTab === 'plate' ? r.plateNumbers.map(x => `<tr><td><b>${esc(x.PlateNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`) :
-      state.regTab === 'serial' ? r.serialNumbers.map(x => `<tr><td><b>${esc(x.SerialNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`) :
+      state.regTab === 'serial' ? r.serialNumbers.map(x => `<tr><td><b>${esc(x.SerialNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${exported.has(String(x.NumberId).toUpperCase()) ? 'Downloaded' : 'New'}</td></tr>`) :
       r.invoices.map(x => `<tr><td><b>${esc(x.InvoiceNumber)}</b></td><td>${esc(x.CustomerName)} (${esc(x.CustomerId)})</td><td>${esc(x.Source)}</td></tr>`)).join('')
     }</tbody></table></div>`;
 }
+async function downloadSerialBatch() {
+  const r = state.registries || {}, exported = new Set((r.exportedSerialNumbers || []).map(x => String(x).toUpperCase()));
+  const rows = r.serialNumbers.filter(x => !exported.has(String(x.NumberId).toUpperCase()));
+  const values = rows.map(x => String(x.SerialNumber));
+  const ids = rows.map(x => String(x.NumberId));
+  if (!values.length) return toast('No new serial numbers to download');
+  try {
+    await run('markSerialNumbersExported', ids);
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Serial Numbers"><Table><Row><Cell><Data ss:Type="String">Serial No</Data></Cell></Row>${values.map(x => `<Row><Cell><Data ss:Type="String">${esc(x)}</Data></Cell></Row>`).join('')}</Table></Worksheet></Workbook>`;
+    const url = URL.createObjectURL(new Blob([xml], { type: 'application/vnd.ms-excel' }));
+    const a = document.createElement('a'); a.href = url; a.download = `serial-numbers-${new Date().toISOString().slice(0,10)}.xls`; a.click(); URL.revokeObjectURL(url);
+    state.registries = await run('getRegistries'); renderRegistriesView(); toast(`${values.length} serial numbers downloaded`);
+  } catch (e) { toast(e.message, true); }
+}
 
-document.addEventListener('DOMContentLoaded', () => refreshApp());
+document.addEventListener('DOMContentLoaded', () => { setTheme(localStorage.getItem('customer-orders-theme') || 'light'); refreshApp(); });
 
 async function printInvoice(orderId) {
   const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
