@@ -128,6 +128,7 @@ async function refreshApp(notify = false) {
 async function showView(view, reset = true) {
   if (!state.data) return;
   const request = ++version;
+  if (view === 'settings') state.records = await run('getCustomerRecords');
   if (view === 'registries') state.registries = await run('getRegistries');
   if (view === 'payments') state.payLogs = await run('getPaymentLogs');
   if (view === 'profile') {
@@ -537,20 +538,34 @@ async function submitDelivery(e,orderId,isEdit) {
   await afterSave(await run('saveDelivery',payload));
   toast(isEdit?'Delivery updated':'Delivered!');
 }
-function deleteOrderPrompt(id) {
-  const o=state.data.orders.find(x=>x.orderId===id);
-  if(!o) return;
+function recordSummary(o) {
+  return `Bookings (${o.orderIds.length}) · Archived (${o.archived}) · Invoices (${o.invoices}) · Payments (${o.payments}) · Docs (${o.documents})`;
+}
+async function deleteOrderPrompt(id) {
+  const request=++version;
+  const records=await run('getCustomerRecords');
+  if (request!==version) return;
+  const record=records.find(x=>x.orderIds.includes(id));
+  if(!record) return toast('This booking is no longer available. Refresh the list.',true);
+  confirmCustomerRemoval(record);
+}
+function confirmCustomerRemoval(o) {
   setModal(header('Delete Customer','Customer ID · '+o.customerId)+`
     <form id="delete-form"><div class="modal-body stack">
       <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers.</p>
+      <div class="inset">${recordSummary(o)}</div>
       ${input('App password','password','','autocomplete="current-password" required','password')}
     </div>${actions('Delete Customer','closeModal()','Cancel',true)}</form>`);
   $('delete-form').onsubmit=async e=>{
     e.preventDefault();
-    await run('deleteCustomer',o.customerId,e.target.password.value);
+    await run('deleteCustomer',o.customerId,e.target.password.value,o.revision);
     closeModal();
     if(state.view==='profile') state.view='orders';
     state.selected=null;
+    state.bookingDraft=null;
+    state.records=[];
+    state.registries=null;
+    state.payLogs=[];
     await refreshApp();
     toast('Customer deleted');
   };
@@ -627,7 +642,15 @@ function renderSettingsView() {
   const s = state.data.settings.raw || {};
   const fields = state.data.settings.invoiceFields || [];
   const fcfg = state.data.settings.invoiceFieldConfig || {};
+  const archived = state.records.map((record,index)=>({record,index})).filter(({record})=>record.archived===record.orderIds.length);
   setContent(`<div class="page-title"><div><h1>Settings</h1><p>Manage billing, machines, UPI accounts and invoice fields.</p></div></div>
+    <section class="panel card" style="margin-bottom:16px">
+      <header><h3>Customers (${state.records.length})</h3><small>Archived (${archived.length})</small></header>
+      ${archived.map(({record,index})=>`<div class="item">
+        <span><code>${esc(record.customerId)}</code> · ${esc(record.customerName)}<small>${recordSummary(record)}</small></span>
+        <button type="button" class="negative" aria-label="Delete archived customer ${esc(record.customerId)}" onclick="confirmCustomerRemoval(state.records[${index}])">${icon('delete')}Delete</button>
+      </div>`).join('')}
+    </section>
     <form class="card" onsubmit="return submitSettings(event)"><div class="form-grid">
       <div><label>Default Total Bill Amount (₹)</label><input name="DefaultTotalBill" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
       <div><label>Lock Total Bill on Form?</label><select name="LockTotalBill"><option value="Yes" ${(s.LockTotalBill || 'Yes') === 'Yes' ? 'selected' : ''}>Yes (Settings only)</option><option value="No" ${s.LockTotalBill === 'No' ? 'selected' : ''}>No</option></select></div>
