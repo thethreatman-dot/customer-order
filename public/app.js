@@ -299,6 +299,7 @@ function renderProfile() {
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
+          ${billBreakdown(o)}
           <progress max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Payment progress"></progress>
           <div class="row"><small class="positive">${money(t.totalPaid)} paid (${percent}%)</small><small>${count} payment${count===1?'':'s'}</small></div>
           <div class="lines">${breakdown.map(([label,val])=>`<div class="row ${label==='Total Advance'?'emphasis':''}"><span>${label}</span><span>${money(val)}</span></div>`).join('')}</div>
@@ -343,7 +344,7 @@ function profilePanel(d,tel) {
 
 function startNewBooking() {
   if (!state.data) return;
-  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: today(), voucher: 'No', totalBill: state.data.settings.defaultTotalBill || 149000 };
+  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: today(), voucher: 'No', totalBill: state.data.settings.defaultTotalBill ?? 149000 };
   renderBookingView();
 }
 
@@ -355,7 +356,7 @@ async function editOrder(orderId) {
     step: 1, orderId, customerId: d.customer.CustomerId, machine: d.order.machine, dateOfVisit: d.order.dateOfVisit,
     customerName: d.customer.Name, reference: d.customer.Reference, mobile: d.customer.Mobile, pinCode: d.customer.PinCode,
     address: d.customer.Address, expectedDeliveryDate: d.order.expectedDeliveryDate, voucher: d.order.voucher,
-    totalBill: d.order.totalBill, remarks: d.order.remarks
+    totalBill: d.order.baseAmount, remarks: d.order.remarks
   };
   renderBookingView();
 }
@@ -409,12 +410,14 @@ async function submitStep1(e) {
     <form onsubmit="return submitNewWithAdvance(event)">
       <div class="modal-body stack">
         ${contextStrip(d)}
-        <div class="pair">${input('Total Bill (₹) *','totalBill',d.totalBill,'min="0" step="0.01" required '+(locked?'readonly':''),'number')}
+        <div class="pair">${input('Before GST (₹) *','totalBill',d.totalBill,'oninput="previewGST(this.form)" min="0" step="0.01" required '+(locked?'readonly':''),'number')}
         ${input('Advance Date *','advanceDate',d.advanceDate || today(),'required','date')}</div>
+        <div class="tax-preview"></div>
         ${payWidgetHtml('adv',d.advance || {},'advanceNote',d.advanceNote,true)}
       </div>
       ${actions('Save Booking &amp; Advance','backToBooking()','Back')}
     </form>`);
+  previewGST(modal.querySelector('form'));
   updatePayWidget('adv');
 }
 function backToBooking() {
@@ -430,6 +433,22 @@ async function submitNewWithAdvance(e) {
   const payload={...data,...Object.fromEntries(new FormData(e.target)),advanceLines:readPayWidget('adv')};
   await afterSave(await run('saveBooking', payload));
   toast('Booking saved');
+}
+function billBreakdown(o){
+  if(o.legacy)return '';
+  return `<div class="bill-tax inset">
+    <div class="row"><span>Before GST</span><b>${money(o.baseAmount)}</b></div>
+    <div class="row"><span>CGST (${o.cgst}%)</span><b>${money(o.cgstAmount)}</b></div>
+    <div class="row"><span>SGST (${o.sgst}%)</span><b>${money(o.sgstAmount)}</b></div>
+    <div class="row positive"><strong>Total with GST</strong><strong>${money(o.totalBill)}</strong></div>
+  </div>`;
+}
+function previewGST(form){
+  const f=form.elements,s=state.data.settings;
+  const base=Math.round(Number((f.DefaultTotalBill||f.totalBill).value)*100);
+  const cgst=Number(f.CGST?.value??s.cgst),sgst=Number(f.SGST?.value??s.sgst);
+  const tax=n=>Math.round(base*Math.round(n*100)/10000);
+  form.querySelector('.tax-preview').innerHTML=billBreakdown({baseAmount:base/100,cgst,sgst,cgstAmount:tax(cgst)/100,sgstAmount:tax(sgst)/100,totalBill:(base+tax(cgst)+tax(sgst))/100});
 }
 function contextStrip(o) {
   return `<div class="row inset context"><span>${esc(o.customerName)}</span><small>${esc(o.machine)}</small></div>`;
@@ -530,6 +549,7 @@ async function openDelivery(orderId) {
   setModal(header(editing?'Edit Delivery':'Deliver Machine','Order '+o.customerId)+`
     <form onsubmit="return submitDelivery(event,'${esc(orderId)}',${editing})">
       <div class="modal-body stack">${contextStrip(o)}
+        ${billBreakdown(o)}
         <div class="delivery-layout"><div class="stack">${delivery}${numbers}</div>${payment}</div>
       </div>
       ${actions(icon('local_shipping')+(editing?'Save Changes':'Confirm Delivery'))}
@@ -643,6 +663,8 @@ async function openInvoiceModal(orderId) {
   setModal(header('Create Invoice','Order '+o.customerId)+`
     <form id="invoice-form"><div class="modal-body stack">
       ${contextStrip(o)}
+      ${billBreakdown(o)}
+      <small>HSN / SAC · ${esc(o.hsn)}</small>
       ${group('Invoice Details',numberFields(o,true),'* Required')}
       <p>Once issued, the invoice number, plate and serial number are fixed.</p>
     </div>${actions(icon('receipt_long')+'Issue Invoice')}</form>`,'grouped');
@@ -674,8 +696,26 @@ function renderSettingsView() {
       </div>`).join('')}
     </section>
     <form class="card" onsubmit="return submitSettings(event)"><div class="form-grid">
-      <div><label>Default Total Bill Amount (₹)</label><input name="DefaultTotalBill" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
+      <div><label>Default Total Bill Amount (₹) · Before GST</label><input name="DefaultTotalBill" required min="0" step="0.01" oninput="previewGST(this.form)" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
       <div><label>Lock Total Bill on Form?</label><select name="LockTotalBill"><option value="Yes" ${(s.LockTotalBill || 'Yes') === 'Yes' ? 'selected' : ''}>Yes (Settings only)</option><option value="No" ${s.LockTotalBill === 'No' ? 'selected' : ''}>No</option></select></div>
+      <section class="stack config full">
+        <h3>GST &amp; invoice total</h3>
+        <div class="pair">
+          ${input('CGST (%)','CGST',state.data.settings.cgst,'required min="0" max="100" step="0.01" oninput="previewGST(this.form)"','number')}
+          ${input('SGST (%)','SGST',state.data.settings.sgst,'required min="0" max="100" step="0.01" oninput="previewGST(this.form)"','number')}
+        </div>
+        ${input('HSN / SAC','HSN',state.data.settings.hsn,'maxlength="20"')}
+        <div class="tax-preview" aria-live="polite"></div>
+        <small>Rates apply to bookings without an invoice. Issued totals stay fixed. CSV totalBill is before GST.</small>
+      </section>
+      <details class="config full"><summary>Invoice bank details</summary>
+        <div class="form-grid">
+          ${input('Account holder','AccountHolder',s.AccountHolder)}
+          ${input('Bank and branch','BankAndBranch',s.BankAndBranch)}
+          ${input('Account number','AccountNumber',s.AccountNumber)}
+          ${input('IFSC','IFSC',s.IFSC)}
+        </div>
+      </details>
       <div><label>Business Name</label><input name="BusinessName" value="${esc(s.BusinessName || '')}"></div>
       <div><label>Business Address</label><input name="BusinessAddress" value="${esc(s.BusinessAddress || '')}"></div>
       <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
@@ -684,6 +724,7 @@ function renderSettingsView() {
       <div><label>UPI Accounts (one per line)</label><textarea name="UPIAccounts">${esc(s.UPIAccounts || '')}</textarea></div>
       ${settingsExtras(s,fields,fcfg)}
     </div><div class="form-actions"><button class="btn btn-primary">Save Settings</button></div></form>`);
+  previewGST(document.querySelector('[name="DefaultTotalBill"]').form);
 }
 
 async function submitSettings(e) {

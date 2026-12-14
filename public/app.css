@@ -354,3 +354,9 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 .config details code {overflow-wrap:anywhere}
 .config details summary {color:var(--primary);font-weight:600}
 @media(min-width:950px) and (max-width:1150px){.order-layout .logs .item {display:grid;grid-template-columns:auto minmax(0,1fr) auto}.order-layout .logs .payment-type{grid-column:2/-1}.order-layout .logs .item>b{grid-area:1/3}}
+
+.bill-tax {display:grid;gap:5px;font-size:13px;font-variant-numeric:tabular-nums}
+.bill-tax .row:last-child {border-top:1px solid var(--line);padding-top:8px;margin-top:3px;font-size:15px}
+.finance .bill-tax strong {font-size:14px}
+.config summary {font-weight:600;color:var(--primary)}
+.config summary+.form-grid {margin-top:14px}

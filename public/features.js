@@ -354,9 +354,11 @@ async function readAssets(){
       await loadScript('/vendor/pdf-lib.js');
       const doc=await PDFLib.PDFDocument.load(await file.arrayBuffer());
       const fields=doc.getForm().getFields();
-      const allowed=['logo','businessName','businessAddress',...state.data.settings.invoiceFields.map(f=>f.key)];
+      const allowed=[...Object.keys(state.data.settings.templateAliases||{}),'logo','businessName','businessAddress',...state.data.settings.invoiceFields.map(f=>f.key)];
       if(!fields.some(f=>f instanceof PDFLib.PDFTextField && allowed.includes(f.getName()) && f.getName()!=='logo'))
         throw new Error('Use a fillable PDF with named text fields. Download the sample for reference.');
+      const unknown=fields.filter(f=>!(f instanceof PDFLib.PDFTextField)||!allowed.includes(f.getName()));
+      if(unknown.length)throw new Error('Unsupported PDF fields · '+unknown.map(f=>f.getName()).join(', '));
       if(doc.getPages().some(p=>p.getRotation().angle!==0)) throw new Error('Save the template without page rotation.');
     }else{
       const img=await createImageBitmap(file);
@@ -381,10 +383,11 @@ async function samplePDF(){
   field('businessName',124,771,296,28);
   field('businessAddress',124,737,296,26);
   state.data.settings.invoiceFields.forEach(({key,label},i)=>{
-    const y=688-40*i;
-    page.drawLine({start:{x:36,y:y+26},end:{x:560,y:y+26},color:green,thickness:.5});
-    page.drawText(label,{x:40,y,size:11,color:green});
-    field(key,178,y-7,376,29);
+    const step=Math.min(40,589/state.data.settings.invoiceFields.length);
+    const y=688-step*i;
+    page.drawLine({start:{x:36,y:y+step-7},end:{x:560,y:y+step-7},color:green,thickness:.5});
+    page.drawText(label,{x:40,y,size:10,color:green});
+    field(key,178,y-4,376,step-3);
   });
   page.drawText('Customer signature                                              Authorised signatory',{x:40,y:60,size:11,color:green});
   download(await doc.save(),'invoice-template.pdf','application/pdf');
