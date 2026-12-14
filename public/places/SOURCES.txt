@@ -1,0 +1,11 @@
+Village names and district / subdistrict hierarchy from the Ministry of Panchayati Raj Local Government Directory
+https://lgdirectory.gov.in/
+https://github.com/vanga/india-local-government-directory (data/lgd_villages.parquet)
+
+Habitation names and parent villages from Jal Jeevan Mission
+https://ejalshakti.gov.in/jjmreport/JJMIndia.aspx
+https://github.com/ramSeraph/opendata/tree/master/jjm
+https://github.com/ramSeraph/indian_admin_boundaries/releases/download/habitations/JJM.zip
+The habitation and village tables were joined using JJM and LGD village identifiers. The directory lists administrative areas, not guaranteed postal service boundaries. Some habitation names include local landmark descriptions. This derived directory is not an official endorsement.
+
+PIN-based starting state estimated from the postal directory described in ../pins/LICENSE.txt. Verify the address and PIN before use.

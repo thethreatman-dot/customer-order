@@ -342,3 +342,15 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 @media(min-width:950px){.order-layout {grid-template-columns:220px minmax(0,1fr);gap:20px}}
 @media(min-width:950px) and (max-width:1220px){.order-layout .order-list {grid-template-columns:1fr}}
 @media(max-width:520px){.choices{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 6px}.tick small{font-size:10px}.tick{font-size:12px}.config .row{flex-wrap:wrap}}
+
+.place-box {background:var(--soft);padding:12px;border:1px solid var(--line);border-radius:12px;gap:10px}
+.place-box .row,.logs header {flex-wrap:wrap}
+.place-list {max-height:185px;overflow:auto;overscroll-behavior:contain}
+.place-list button {width:100%;text-align:left;justify-content:space-between;padding:9px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.place-list button:hover {background:var(--tint)}
+.place-list small {font-weight:400;display:block}
+.place-list .positive {flex:none}
+#range-note,#payment-count {font-variant-numeric:tabular-nums}
+.config details code {overflow-wrap:anywhere}
+.config details summary {color:var(--primary);font-weight:600}
+@media(min-width:950px) and (max-width:1150px){.order-layout .logs .item {display:grid;grid-template-columns:auto minmax(0,1fr) auto}.order-layout .logs .payment-type{grid-column:2/-1}.order-layout .logs .item>b{grid-area:1/3}}

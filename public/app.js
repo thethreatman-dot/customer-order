@@ -680,8 +680,8 @@ async function submitSettings(e) {
   await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');
 }
 
-function renderPaymentLogsView() {
-  const rows = state.payLogs.map(p=>`
+function paymentRows(logs) {
+  return logs.map(p=>`
     <button class="item" onclick="openOrder('${esc(p.OrderId)}','payments')">
       ${icon('payments')}
       <span class="record-name"><b>${esc(p.customerName)}</b><small>${esc(p.customerId)} · ${esc(dateText(p.PaymentDate))}</small></span>
@@ -689,9 +689,13 @@ function renderPaymentLogsView() {
       <small>${p.lines.map(l=>esc(l.Mode)+' '+amount(l.Amount)).join(' + ')}</small></span>
       <b class="positive">${money(p.TotalAmount)}</b>
     </button>`).join('');
+}
+function renderPaymentLogsView(){
   setContent(`<div class="page-title"><h1>Payments</h1></div>
-    <section class="panel card logs"><header><h3>Payment History</h3><small>${state.payLogs.length} entries</small></header>
-      ${rows || '<div class="empty">No payments yet.</div>'}</section>`);
+    <div class="order-layout">${filterPanel(true)}
+      <section class="panel card logs"><header><h3>Payment History</h3><small id="payment-count"></small></header>
+      <div id="filtered-payments"></div></section></div>`);
+  filterPayments();
 }
 function renderRegistriesView() {
   const r = state.registries;

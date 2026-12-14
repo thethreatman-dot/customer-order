@@ -76,33 +76,215 @@ function plusDays(date,n){
   d.setUTCDate(d.getUTCDate()+n);
   return d.toISOString().slice(0,10);
 }
-function filterPanel(){
-  const opts=(label,name,values)=>`<label>${label}<select name="${name}">${values.map(v=>`<option ${v===state.criteria?.[name]?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
-  return `<details class="card criteria" ${innerWidth>=950?'open':''}><summary>Filters &amp; sorting</summary>
-    <form id="criteria" class="stack" onchange="filterOrders()" onsubmit="return false">
-      ${opts('Delivery','due',['Any date','Next 10 days','Today','Overdue'])}
-      ${opts('Balance due','balance',['Any balance','Above ₹50,000','Unpaid balance','Fully paid'])}
-      ${opts('Status','status',['All orders','Booked','Delivered'])}
-      ${opts('Machine','machine',['All machines',...new Set(state.data.orders.map(o=>o.machine))])}
-      ${opts('Sort by','sort',['Default','Delivery date','Highest balance','Lowest balance','Newest first'])}
-      <button type="button" class="link" onclick="state.search='';state.criteria={};renderOrders()">Clear all</button>
+function dateRange(period,now,from,to){
+  const dow=(new Date(now+'T00:00:00Z').getUTCDay()+6)%7;
+  const monday=plusDays(now,-dow);
+  const shift=n=>{
+    const d=new Date(now+'T00:00:00Z'),day=d.getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth()+n);
+    const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+    return plusDays(d.toISOString().slice(0,10),Math.min(day,last)-1);
+  };
+  switch(period){
+    case 'Any date':return ['',''];
+    case 'Today':return [now,now];
+    case 'Overdue':return ['',plusDays(now,-1)];
+    case 'This week':return [monday,plusDays(monday,6)];
+    case 'Next week':return [plusDays(monday,7),plusDays(monday,13)];
+    case 'This month':return [now.slice(0,8)+'01',plusDays(shift(1).slice(0,8)+'01',-1)];
+    case 'Next 1 month':return [now,shift(1)];
+    case 'Last 1 month':return [shift(-1),now];
+    case 'Custom range':return [from,to];
+    default:{
+      const days=parseInt(period.split(' ')[1],10);
+      return period.startsWith('Last')?[plusDays(now,1-days),now]:[now,plusDays(now,days)];
+    }
+  }
+}
+function filterPanel(pay=false){
+  const saved=(pay?state.paymentCriteria:state.criteria)||{};
+  const opts=(label,name,values)=>`<label>${label}<select name="${name}">${values.map(v=>`<option ${v===saved[name]?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
+  const dates=['Any date','Today','This week','Next week','Next 7 days','Next 10 days','Next 15 days','Next 1 month','This month','Last 7 days','Last 15 days','Last 1 month','Custom range'];
+  return `<details class="card criteria" ${innerWidth>=950||saved.due&&saved.due!=='Any date'?'open':''}><summary>Filters &amp; sorting</summary>
+    <form id="criteria" class="stack" onchange="${pay?'filterPayments':'filterOrders'}()" onsubmit="return false">
+      ${opts(pay?'Payment date':'Expected delivery','due',pay?dates:[...dates,'Overdue'])}
+      <div class="stack" id="custom-range" hidden>
+        <label>From<input name="from" type="date" value="${esc(saved.from)}"></label>
+        <label>Through<input name="to" type="date" value="${esc(saved.to)}"></label>
+      </div>
+      <small id="range-note" aria-live="polite"></small>
+      ${pay?opts('Payment mode','mode',['All modes','Cash','UPI','Cheque'])+opts('Sort by','sort',['Latest first','Oldest first','Highest amount','Lowest amount']):
+        opts('Balance due','balance',['Any balance','Above ₹50,000','Unpaid balance','Fully paid'])+
+        opts('Status','status',['All orders','Booked','Delivered'])+
+        opts('Machine','machine',['All machines',...new Set(state.data.orders.map(o=>o.machine))])+
+        opts('Sort by','sort',['Default','Delivery date','Latest delivery','Highest balance','Lowest balance','Newest first'])}
+      <button type="button" class="link" onclick="${pay?'state.paymentCriteria={};renderPaymentLogsView()':"state.search='';state.criteria={};renderOrders()"}">Clear all</button>
     </form></details>`;
+}
+function dateTest(f){
+  const [start,end]=dateRange(f.due,today(),f.from,f.to);
+  const custom=f.due==='Custom range';
+  $('custom-range').hidden=!custom;
+  const error=custom&&(!start||!end)?'Choose both dates':start&&end&&start>end?'From must be on or before Through':'';
+  $('range-note').textContent=error||[start,end].filter(Boolean).map(dateText).join(' – ');
+  $('range-note').hidden=f.due==='Any date';
+  return d=>!error && (f.due==='Any date'||(d&&(!start||d>=start)&&(!end||d<=end)));
 }
 function applyFilters(items){
   const f=state.criteria=Object.fromEntries(new FormData($('criteria')));
-  const now=today(),end=plusDays(now,10);
+  const dateMatches=dateTest(f);
   const matches=items.filter(o=>{
     if(f.status!=='All orders' && f.status!==o.status) return false;
     if(f.machine!=='All machines' && f.machine!==o.machine) return false;
     if(f.balance==='Above ₹50,000' && o.balanceDue<=50000 || f.balance==='Unpaid balance' && o.balanceDue<=0 || f.balance==='Fully paid' && o.balanceDue>0) return false;
-    const d=o.expectedDeliveryDate;
-    if(f.due==='Any date') return true;
-    return o.status!=='Delivered' && d && (f.due==='Today'?d===now:f.due==='Overdue'?d<now:d>=now && d<=end);
+    if(f.due==='Overdue' && o.status==='Delivered') return false;
+    if(f.status!=='Delivered' && o.status==='Delivered' && /^(Next|Today)/.test(f.due)) return false;
+    return dateMatches(o.expectedDeliveryDate);
   });
-  const sort={'Delivery date':(a,b)=>a.expectedDeliveryDate.localeCompare(b.expectedDeliveryDate),'Highest balance':(a,b)=>b.balanceDue-a.balanceDue,'Lowest balance':(a,b)=>a.balanceDue-b.balanceDue,'Newest first':(a,b)=>b.createdAt.localeCompare(a.createdAt)};
+  const sort={'Delivery date':(a,b)=>a.expectedDeliveryDate.localeCompare(b.expectedDeliveryDate),'Latest delivery':(a,b)=>b.expectedDeliveryDate.localeCompare(a.expectedDeliveryDate),'Highest balance':(a,b)=>b.balanceDue-a.balanceDue,'Lowest balance':(a,b)=>a.balanceDue-b.balanceDue,'Newest first':(a,b)=>b.createdAt.localeCompare(a.createdAt)};
   if(sort[f.sort]) matches.sort(sort[f.sort]);
   items.splice(0,items.length,...matches);
   $('match-count').textContent=items.length+' of '+state.data.orders.length+' orders';
+}
+function filterPayments(){
+  const f=state.paymentCriteria=Object.fromEntries(new FormData($('criteria')));
+  const dateMatches=dateTest(f);
+  const logs=state.payLogs.filter(p=>dateMatches(p.PaymentDate)&&(f.mode==='All modes'||p.lines.some(l=>l.Mode===f.mode)));
+  logs.sort({'Latest first':(a,b)=>b.PaymentDate.localeCompare(a.PaymentDate),'Oldest first':(a,b)=>a.PaymentDate.localeCompare(b.PaymentDate),'Highest amount':(a,b)=>b.TotalAmount-a.TotalAmount,'Lowest amount':(a,b)=>a.TotalAmount-b.TotalAmount}[f.sort]);
+  $('payment-count').textContent=logs.length+' entries · '+money(logs.reduce((n,p)=>n+Number(p.TotalAmount),0));
+  $('filtered-payments').innerHTML=paymentRows(logs)||'<div class="empty">No matching payments.</div>';
+}
+const localityKey=s=>s.toLowerCase().replace(/[\s().,-]/g,'').replace(/kamp[oa]$/,'kampa').replace('aravalli','arvalli').replace('ahmadabad','ahmedabad');
+let lastDirectory;
+async function loadDirectory(code){
+  if(lastDirectory?.code===code) return lastDirectory.data;
+  const response=await fetch('/places/'+code+'.gz');
+  if(!response.ok) throw new Error('Directory unavailable');
+  let bytes=new Uint8Array(await response.arrayBuffer());
+  if(bytes[0]===31 && bytes[1]===139){
+    await loadScript('/vendor/fflate.js');
+    bytes=fflate.gunzipSync(bytes);
+  }
+  const data=JSON.parse(new TextDecoder().decode(bytes));
+  lastDirectory={code,data};
+  return data;
+}
+async function places(root,pin,address){
+  const [postal,index]=await Promise.all([
+    fetch('/pins/'+pin.slice(0,2)+'.json').then(r=>r.json()).then(data=>data[pin]||[]).catch(()=>[]),
+    fetch('/places/index.json').then(r=>r.json())
+  ]);
+  if(!root.isConnected)return;
+  const [states,prefix]=index;
+  root.innerHTML=`<div class="place-box stack">
+    <div class="row"><b>Village / Kampa</b><button type="button" class="link">Search whole state</button></div>
+    <label>State<select class="state"></select></label>
+    <div class="pair"><label>District<select class="district"></select></label>
+    <label>Taluka<select class="taluka"></select></label></div>
+    <label>Search village or habitation<input type="search" placeholder="e.g. Kampa, Piplaj…" autocomplete="off"></label>
+    <small class="results"></small><div class="place-list"></div>
+    <small>Only “PIN match” entries are from the postal list. Check the PIN for other places. You can also type an address below.</small>
+  </div>`;
+  const [stateBox,district,taluka]=root.querySelectorAll('select');
+  const query=root.querySelector('input'),count=root.querySelector('.results'),list=root.querySelector('.place-list');
+  const initial=prefix[pin.slice(0,3)]||'24';
+  for(const [id,name] of Object.entries(states).sort((a,b)=>a[1].localeCompare(b[1])))stateBox.add(new Option(name,id));
+  stateBox.value=initial;
+  function options(box,values,all){
+    box.replaceChildren(new Option(all+' ('+values.length+')',''));
+    values.sort().forEach(v=>box.add(new Option(v,v)));
+  }
+  let data={},rows=[],suggested=[];
+  function refreshResults(){
+    const q=localityKey(query.value);
+    const matches=rows.filter(r=>!q||r.key.includes(q));
+    count.textContent=matches.length+' places · select to add to address';
+    list.replaceChildren();
+    let offset=0;
+    function more(){
+      for(const r of matches.slice(offset,offset+30)){
+        const b=document.createElement('button');
+        b.type='button';
+        b.innerHTML=`<span>${esc(r.name)}<small>${esc(r.t+' · '+r.d)}</small></span>${r.pin?'<small class="positive">PIN match</small>':''}`;
+        b.onclick=()=>{
+          const location=[...new Set([...r.name.split(' · '),r.t,r.d])].join(', ');
+          const old=address.value.trim();
+          const base=address.dataset.auto && old.endsWith(address.dataset.auto)?old.slice(0,-address.dataset.auto.length).replace(/,\s*$/,''):old;
+          if(!base.includes(location)){
+            address.value=[base,location].filter(Boolean).join(', ');
+            address.dataset.auto=location;
+          }
+          address.focus();
+        };
+        list.append(b);
+      }
+      offset+=30;
+      if(matches.length>offset){
+        const button=document.createElement('button');
+        button.type='button';button.textContent='Show more';button.className='link';
+        button.onclick=()=>{button.remove();more();};list.append(button);
+      }
+    }
+    more();
+  }
+  function collect(){
+    rows=[];
+    const seen=new Set();
+    function add(d,t,name,pin=false){
+      const key=localityKey(name);
+      const id=d+'|'+t+'|'+key;
+      if(!seen.has(id)){
+        seen.add(id);
+        rows.push({d,t,name,key,pin});
+      }
+    }
+    const allowed=(d,t)=>(!district.value||district.value===d)&&(!taluka.value||taluka.value===t);
+    for(const [d,t,name] of suggested)if(allowed(d,t))add(d,t,name,true);
+    for(const [d,area] of Object.entries(data))for(const [t,names] of Object.entries(area)){
+      if(allowed(d,t))for(const name of names)add(d,t,name);
+    }
+    refreshResults();
+  }
+  function chooseDistrict(auto=false){
+    const names=district.value?Object.keys(data[district.value]):[];
+    options(taluka,names,'All');
+    taluka.disabled=!names.length;
+    const local=[...new Set(suggested.filter(r=>r[0]===district.value).map(r=>r[1]))];
+    if(auto&&local.length===1&&names.includes(local[0]))taluka.value=local[0];
+    collect();
+  }
+  async function changeState(){
+    const code=stateBox.value;
+    count.textContent='Loading places…';list.replaceChildren();
+    district.disabled=taluka.disabled=true;
+    suggested=code===initial?postal:[];
+    let loaded;
+    try{loaded=await loadDirectory(code);}catch{loaded={};}
+    if(!root.isConnected||stateBox.value!==code)return;
+    data=loaded;
+    const districts=Object.keys(data);
+    const pairs=districts.flatMap(d=>Object.keys(data[d]).map(t=>[d,t]));
+    suggested=suggested.map(([d,t,n])=>{
+      const exact=pairs.filter(p=>localityKey(p[1])===localityKey(t));
+      const near=exact.find(p=>localityKey(p[0])===localityKey(d))||
+        (exact.length===1?exact[0]:pairs.find(p=>localityKey(p[0])===localityKey(d)&&localityKey(p[1])===localityKey(t+d)));
+      return [...(near||[d,t]),n];
+    });
+    options(district,districts,'All');
+    district.disabled=false;
+    const local=[...new Set(suggested.map(r=>r[0]))];
+    if(local.length===1&&districts.includes(local[0]))district.value=local[0];
+    chooseDistrict(true);
+    if(!districts.length)count.textContent='Village directory unavailable. Try again or enter manually.';
+  }
+  stateBox.onchange=changeState;
+  district.onchange=()=>chooseDistrict();
+  taluka.onchange=collect;
+  query.oninput=refreshResults;
+  query.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
+  root.querySelector('.link').onclick=()=>{district.value='';chooseDistrict();query.focus();};
+  await changeState();
 }
 function setupBooking(form){
   const {dateOfVisit,expectedDeliveryDate,pinCode,address}=form.elements;
@@ -114,34 +296,11 @@ function setupBooking(form){
   pinCode.oninput=async()=>{
     const pin=pinCode.value.trim();
     root.replaceChildren();
-    if(!/^\d{6}$/.test(pin)) return;
-    let list;
-    try{list=(await (await fetch('/pins/'+pin.slice(0,2)+'.json')).json())[pin];}catch{}
-    if(pinCode.value.trim()!==pin || !root.isConnected) return;
-    if(!list?.length){root.textContent='No PIN match. Enter your address manually.';return;}
-    function step(rows,index){
-      const names=[...new Set(rows.map(r=>r[index]))].sort();
-      const label=document.createElement('label');
-      label.textContent=['District','Taluka','Village / post office'][index]+' ('+names.length+')';
-      const select=document.createElement('select');
-      select.add(new Option('Choose…',''));
-      names.forEach(n=>select.add(new Option(n,n)));
-      label.append(select);
-      root.append(label);
-      select.onchange=()=>{
-        while(label.nextSibling) label.nextSibling.remove();
-        if(!select.value) return;
-        const subset=rows.filter(r=>r[index]===select.value);
-        if(index<2) return step(subset,index+1);
-        const location=[...new Set(subset[0].slice().reverse())].join(', ');
-        const button=document.createElement('button');
-        button.className='link';button.type='button';button.textContent='Add to address · '+location;
-        button.onclick=()=>{if(!address.value.includes(location))address.value=[address.value.trim(),location].filter(Boolean).join(', ');};
-        root.append(button);
-      };
-      if(names.length===1){select.selectedIndex=1;select.onchange();}
-    }
-    step(list,0);
+    if(!/^\d{6}$/.test(pin))return;
+    const container=document.createElement('div');
+    root.append(container);
+    container.textContent='Finding villages…';
+    try{await places(container,pin,address);}catch{container.textContent='Enter address manually or retry the PIN.';}
   };
   pinCode.oninput();
 }
@@ -182,6 +341,16 @@ function settingsExtras(s,fields,cfg){
     </div>
     <div class="stack full config"><h3>Google Drive · ${s.DriveClientId?'Configured':'Optional'}</h3>
       <label>Web OAuth client ID<input name="DriveClientId" value="${esc(s.DriveClientId)}" pattern="[a-zA-Z0-9_\\-]+[.]apps[.]googleusercontent[.]com" placeholder="…apps.googleusercontent.com"></label>
+      <details><summary>Set up Google Drive</summary>
+        <ol class="stack">
+          <li><a class="link" target="_blank" rel="noopener" href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a> and select it.</li>
+          <li><a class="link" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Enable Google Drive API</a>.</li>
+          <li>Set up <a class="link" href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Branding</a>. For personal Gmail, choose External and add your Gmail under Audience → Test users.</li>
+          <li><a class="link" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Create a Web application client</a>. Add this JavaScript origin<br><code>${esc(location.origin)}</code></li>
+          <li>Paste the client ID above, save settings and test the connection. Only approve the intended business account.</li>
+        </ol>
+      </details>
+      ${s.DriveClientId?'<button class="btn btn-secondary" type="button" onclick="testDrive(this)">Test Google Drive connection</button><small id="drive-status" role="status"></small>':''}
       <small>Enable Drive API and register ${esc(location.origin)} as a JavaScript origin. Never enter a client secret. Sign in with your business account at upload. Existing documents stay where they are.</small></div>`;
 }
 async function readAssets(){
@@ -276,6 +445,19 @@ async function customInvoice(r){
   modal.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
 }
 
+async function testDrive(button){
+  button.disabled=true;
+  const status=$('drive-status');
+  try{
+    status.textContent='Connecting…';
+    await loadScript('https://accounts.google.com/gsi/client');
+    const token=await authorizeDrive();
+    const response=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{headers:{Authorization:'Bearer '+token}});
+    if(!response.ok) throw new Error('Check Drive API access and your Google Cloud project.');
+    status.textContent='Connected · '+(await response.json()).user.emailAddress;
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
+}
 function driveOptions(){
   if(!state.data.settings.raw.DriveClientId) return '';
   loadScript('https://accounts.google.com/gsi/client').catch(e=>toast(e.message,true));
