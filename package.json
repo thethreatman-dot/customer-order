@@ -1,1 +1,14 @@
-{ "name": "customer-orders", "version": "1.0.0", "private": true, "engines": { "node": ">=18" }, "dependencies": { "pg": "^8.13.0" } }
+{
+  "name": "customer-orders",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.13.0",
+    "@pdf-lib/fontkit": "1.1.1",
+    "regenerator-runtime": "0.14.1",
+    "pdf-lib": "1.17.1"
+  }
+}

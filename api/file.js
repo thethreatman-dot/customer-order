@@ -6,9 +6,9 @@ module.exports = async (req, res) => {
   if (!r.rows.length) return res.status(404).send('Not found');
   const f = r.rows[0];
   res.setHeader('X-Content-Type-Options','nosniff');
-  res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'self'");
   res.setHeader('Content-Type', /^(image\/(png|jpeg|webp)|application\/pdf)$/.test(f.mime) ? f.mime : 'application/octet-stream');
   res.setHeader('Content-Disposition', 'inline; filename="' + String(f.name).replace(/[^ -~]|["\\]/g, '') + '"');
-  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Cache-Control', 'private, no-store');
   res.status(200).send(f.data);
 };

@@ -335,32 +335,21 @@ function settingsExtras(s,fields,cfg){
     <div class="stack full config">
       <div class="row"><h3>Invoice template</h3><button type="button" class="link" onclick="samplePDF()">${icon('download')}Sample PDF</button></div>
       <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
-      <div class="form-grid">${asset('TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${asset('LogoPNG','Logo · PNG up to 512 KB','.png')}</div>
+      <div class="form-grid">${asset('TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
       <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="fld-show" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>
     </div>
-    <div class="stack full config"><h3>Google Drive · ${s.DriveClientId?'Configured':'Optional'}</h3>
-      <label>Web OAuth client ID<input name="DriveClientId" value="${esc(s.DriveClientId)}" pattern="[a-zA-Z0-9_\\-]+[.]apps[.]googleusercontent[.]com" placeholder="…apps.googleusercontent.com"></label>
-      <details><summary>Set up Google Drive</summary>
-        <ol class="stack">
-          <li><a class="link" target="_blank" rel="noopener" href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a> and select it.</li>
-          <li><a class="link" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Enable Google Drive API</a>.</li>
-          <li>Set up <a class="link" href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Branding</a>. For personal Gmail, choose External and add your Gmail under Audience → Test users.</li>
-          <li><a class="link" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Create a Web application client</a>. Add this JavaScript origin<br><code>${esc(location.origin)}</code></li>
-          <li>Paste the client ID above, save settings and test the connection. Only approve the intended business account.</li>
-        </ol>
-      </details>
-      ${s.DriveClientId?'<button class="btn btn-secondary" type="button" onclick="testDrive(this)">Test Google Drive connection</button><small id="drive-status" role="status"></small>':''}
-      <small>Enable Drive API and register ${esc(location.origin)} as a JavaScript origin. Never enter a client secret. Sign in with your business account at upload. Existing documents stay where they are.</small></div>`;
+`;
 }
 async function readAssets(){
   const assets={};
   for(const key of ['TemplatePDF','LogoPNG']){
-    const file=$(key).files[0];
+    let file=$(key).files[0];
     if($('clear-'+key)?.checked) assets[key]='';
     if(!file) continue;
     const pdf=key==='TemplatePDF';
-    if(file.size>(pdf?2097152:524288)) throw new Error('File too large · '+file.name);
+    if(!pdf && file.size>150000)file=await shrinkImage(file,true);
+    if(file.size>(pdf?2097152:150000)) throw new Error('File too large · '+file.name);
     if(pdf){
       await loadScript('/vendor/pdf-lib.js');
       const doc=await PDFLib.PDFDocument.load(await file.arrayBuffer());
@@ -445,37 +434,8 @@ async function customInvoice(r){
   modal.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
 }
 
-async function testDrive(button){
-  button.disabled=true;
-  const status=$('drive-status');
-  try{
-    status.textContent='Connecting…';
-    await loadScript('https://accounts.google.com/gsi/client');
-    const token=await authorizeDrive();
-    const response=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{headers:{Authorization:'Bearer '+token}});
-    if(!response.ok) throw new Error('Check Drive API access and your Google Cloud project.');
-    status.textContent='Connected · '+(await response.json()).user.emailAddress;
-  }catch(error){status.textContent=error.message;}
-  finally{button.disabled=false;}
-}
-function driveOptions(){
-  if(!state.data.settings.raw.DriveClientId) return '';
-  loadScript('https://accounts.google.com/gsi/client').catch(e=>toast(e.message,true));
-  return '<label class="tick"><input id="drive-upload" type="checkbox" checked>Upload to Google Drive</label>';
-}
-function authorizeDrive(){
-  return new Promise((resolve,reject)=>{
-    if(!window.google?.accounts?.oauth2) return reject(new Error('Google sign-in is loading. Retry or uncheck Drive.'));
-    google.accounts.oauth2.initTokenClient({
-      client_id:state.data.settings.raw.DriveClientId,
-      scope:'https://www.googleapis.com/auth/drive.file',
-      callback:r=>r.access_token?resolve(r.access_token):reject(new Error('Drive permission required')),
-      error_callback:()=>reject(new Error('Google sign-in cancelled'))
-    }).requestAccessToken();
-  });
-}
 function documentLink(doc){
-  return /^https:\/\/drive\.google\.com\/file\/d\/[\w-]+\/view$/.test(doc.Url)?doc.Url:'/api/file?id='+encodeURIComponent(doc.FileId);
+  return doc.Url?.startsWith('https://')?esc(doc.Url):'/api/file?id='+encodeURIComponent(doc.FileId);
 }
 async function compressDocument(file){
   if(file.type==='application/pdf'){
@@ -488,6 +448,5 @@ async function compressDocument(file){
     }catch{}
     return file;
   }
-  const image=await shrinkImage(file);
-  return image.size<file.size?image:file;
+  return shrinkImage(file);
 }

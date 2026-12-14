@@ -323,7 +323,7 @@ function profilePanel(d,tel) {
   if(state.detailTab==='documents') {
     const upload=`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
     if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
-    return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}${doc.Url?.startsWith('https://drive.google.com/')?' · Open in Drive':''}</small></span>${icon('chevron_right')}</a>`).join(''));
+    return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
   }
   if(state.detailTab==='audit') return panel('History','',(d.audit || []).map(a=>`<div class="item">${icon('history')}<span>${esc(a.Action)}<small>${esc(a.CreatedAt)}</small></span></div>`).join('') || '<div class="empty">No history yet.</div>');
   const entries=[
@@ -556,7 +556,7 @@ async function deleteOrderPrompt(id) {
 function confirmCustomerRemoval(o) {
   setModal(header('Delete Customer','Customer ID · '+o.customerId)+`
     <form id="delete-form"><div class="modal-body stack">
-      <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers. Google Drive originals stay in Drive.</p>
+      <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers.</p>
       <div class="inset">${recordSummary(o)}</div>
       ${input('App password','password','','autocomplete="current-password" required','password')}
     </div>${actions('Delete Customer','closeModal()','Cancel',true)}</form>`);
@@ -574,13 +574,28 @@ function confirmCustomerRemoval(o) {
     toast('Customer deleted');
   };
 }
-async function shrinkImage(file) {
-  if (!/^image\/(jpeg|png|webp)/.test(file.type)) return file;
-  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
-  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
-  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
-  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+async function shrinkImage(file,logo=false){
+  if(file.size<=150000 && /^(image\/(jpeg|png|webp))$/.test(file.type))return file;
+  let bmp;
+  try{bmp=await createImageBitmap(file);}
+  catch{throw new Error('This image cannot be read. Choose a JPEG, PNG or WebP.');}
+  try{
+    const cv=document.createElement('canvas'),g=cv.getContext('2d');
+    const type=logo?'image/png':'image/jpeg';
+    let scale=Math.min(1,(logo?960:1920)/Math.max(bmp.width,bmp.height));
+    for(let step=0;step<16;step++,scale*=.8){
+      cv.width=Math.max(1,Math.round(bmp.width*scale));
+      cv.height=Math.max(1,Math.round(bmp.height*scale));
+      if(!logo){g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);}
+      g.imageSmoothingQuality='high';
+      g.drawImage(bmp,0,0,cv.width,cv.height);
+      for(const quality of logo?[1]:[.86,.77,.68,.58]){
+        const blob=await new Promise(resolve=>cv.toBlob(resolve,type,quality));
+        if(blob?.size&&blob.size<=150000)return new File([blob],file.name.replace(/\.\w+$/,'')+(logo?'.png':'.jpg'),{type});
+      }
+    }
+    throw new Error('Could not compress this image below 150 KB.');
+  }finally{bmp.close();}
 }
 function showUpload(id) {
   const o=state.data.orders.find(x=>x.orderId===id);
@@ -589,14 +604,13 @@ function showUpload(id) {
   setModal(header(photo?'Upload Photo':'Upload Document','Order '+o.customerId)+`
     <form id="upload-form"><div class="modal-body stack">${contextStrip(o)}
       <label>Category<select id="doc-cat">${['Delivery photo','Aadhaar','Subsidy form','Invoice','Other'].map(x=>`<option>${x}</option>`).join('')}</select></label>
-      ${driveOptions()}
-      <label>File *<input type="file" id="doc-file" required></label>
+      <small>Images are compressed to 150 KB or less. PDFs up to 3 MB.</small>
+      <label>File *<input type="file" id="doc-file" accept="image/*,application/pdf" required></label>
     </div>${actions(icon('upload_file')+'Upload')}</form>`);
   $('upload-form').onsubmit=async e=>{
     e.preventDefault();
     let file=$('doc-file').files[0];
     const category=$('doc-cat').value;
-    const token=$('drive-upload')?.checked ? await authorizeDrive() : '';
     file=await compressDocument(file);
     if(file.size>3145728) throw new Error('After compression the file must be under 3 MB.');
     const base64=await new Promise((resolve,reject)=>{
@@ -605,8 +619,8 @@ function showUpload(id) {
       reader.onerror=()=>reject(reader.error);
       reader.readAsDataURL(file);
     });
-    await afterSave(await run('uploadDocument',{orderId:id,category,fileName:file.name,mimeType:file.type,base64},token),'documents');
-    toast('Uploaded');
+    await afterSave(await run('uploadDocument',{orderId:id,category,fileName:file.name,mimeType:file.type,base64}),'documents');
+    toast('Saved · '+Math.ceil(file.size/1000)+' KB');
   };
 }
 function quickInvoiceButton() {
@@ -749,6 +763,14 @@ document.addEventListener('DOMContentLoaded', () => { setTheme(localStorage.getI
 
 async function printInvoice(orderId) {
   const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
+  if(r.fileId){
+    const url='/api/file?id='+encodeURIComponent(r.fileId);
+    setModal(header('Invoice #'+r.invoiceNumber,'Saved in Docs')+`<div class="modal-body">
+      <iframe title="Invoice PDF" src="${url}" style="width:100%;height:60vh;border:none"></iframe></div>
+      <footer class="form-actions"><a class="btn btn-secondary" target="_blank" rel="noopener" href="${url}">Open / Print</a>
+      <a class="btn btn-primary" href="${url}" download="Invoice-${esc(r.invoiceNumber)}.pdf">Download PDF</a></footer>`,'print-sheet');
+    return;
+  }
   if(r.template) return customInvoice(r);
   let rows = '';
   for (let i = 1; i <= r.rows; i++) {
