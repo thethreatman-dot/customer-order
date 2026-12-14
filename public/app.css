@@ -326,3 +326,19 @@ tr:last-child td {border-bottom:none}
   dialog::backdrop {background:white}
   #inv-print table {min-width:0!important;zoom:.86}
 }
+.criteria summary,.import summary {font:700 16px var(--headline);color:var(--primary)}
+.criteria .stack,.import>div {margin-top:16px}
+.import {margin-bottom:16px}
+.order-layout,.choices,#locations {display:grid;gap:12px;align-items:start;grid-template-columns:minmax(0,1fr)}
+.order-layout section {min-width:0}
+#match-count {margin-bottom:10px;color:var(--muted)}
+#locations:empty {display:none}
+.config {padding-top:16px;border-top:1px solid var(--line)}
+.choices {grid-template-columns:repeat(auto-fit,minmax(146px,1fr))}
+label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
+.tick input[type=checkbox] {accent-color:var(--primary);width:18px;height:18px;flex:none;margin:0}
+.tick small {display:block;color:var(--muted);font-weight:400}
+.config p,.import p {color:var(--muted)}
+@media(min-width:950px){.order-layout {grid-template-columns:220px minmax(0,1fr);gap:20px}}
+@media(min-width:950px) and (max-width:1220px){.order-layout .order-list {grid-template-columns:1fr}}
+@media(max-width:520px){.choices{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 6px}.tick small{font-size:10px}.tick{font-size:12px}.config .row{flex-wrap:wrap}}

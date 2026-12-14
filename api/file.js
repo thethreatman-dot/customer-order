@@ -5,8 +5,10 @@ module.exports = async (req, res) => {
   const r = await getPool().query('select mime, name, data from "Files" where id = $1', [String(req.query.id || '')]);
   if (!r.rows.length) return res.status(404).send('Not found');
   const f = r.rows[0];
-  res.setHeader('Content-Type', f.mime || 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'inline; filename="' + String(f.name).replace(/"/g, '') + '"');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");
+  res.setHeader('Content-Type', /^(image\/(png|jpeg|webp)|application\/pdf)$/.test(f.mime) ? f.mime : 'application/octet-stream');
+  res.setHeader('Content-Disposition', 'inline; filename="' + String(f.name).replace(/[^ -~]|["\\]/g, '') + '"');
   res.setHeader('Cache-Control', 'private, max-age=3600');
   res.status(200).send(f.data);
 };

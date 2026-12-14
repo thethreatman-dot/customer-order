@@ -58,8 +58,9 @@ function askLogin() {
   return loginPending;
 }
 async function run(name, ...args) {
-  const r = await fetch('/api/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });
-  if (r.status === 401) { await askLogin(); return run(name, ...args); }
+  const actionPassword=/^(get|suggest)/.test(name) ? undefined : name==='deleteCustomer' ? args.splice(1,1)[0] : await confirmAction(name);
+  const r = await fetch('/api/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args, actionPassword }) });
+  if (r.status === 401) { await askLogin(); if(actionPassword) throw new Error('Signed in. Please submit again.'); return run(name, ...args); }
   const j = await r.json();
   if (!j.ok) throw new Error(j.error);
   return j.result;
@@ -226,12 +227,13 @@ function renderDashboard() {
 function renderOrders() {
   setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
     <div class="filters"><input type="search" aria-label="Search orders" placeholder="Search name, ID, phone, plate, S/N or invoice" value="${esc(state.search)}" oninput="state.search=this.value;filterOrders()">
-    ${quickInvoiceButton()}</div><div class="order-list" id="orders"></div>`);
+    ${quickInvoiceButton()}</div><div class="order-layout">${filterPanel()}<section><p id="match-count"></p><div class="order-list" id="orders"></div></section></div>`);
   filterOrders();
 }
 function filterOrders() {
   const q=state.search.trim().toLowerCase();
   const items=state.data.orders.filter(o=>[o.customerName,o.customerId,o.mobile,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
+  applyFilters(items);
   $('orders').innerHTML = items.map(o=>orderCard(o)).join('') || '<div class="empty">No matching orders.</div>';
 }
 
@@ -313,15 +315,15 @@ function profilePanel(d,tel) {
   const panel=(title,action,body)=>`<section class="panel card"><header class="row"><h3>${title}</h3>${action}</header>${body}</section>`;
   if (state.detailTab==='payments') {
     return panel('Payment History',`<button class="link" onclick="openPayment()">${icon('add')}Add Payment</button>`,
-      d.payments.map(p=>`<button class="item" title="Edit payment" onclick="openEditPayment('${esc(p.PaymentId)}')">
+      d.payments.map(p=>`<button class="item" title="Payment details" onclick="paymentDetails('${esc(p.PaymentId)}')">
         ${icon('check_circle')}<span>${esc(p.PaymentType==='Advance'?'Initial Advance':p.PaymentType)} ${editedBadge(p.Edited==='Yes')}
         <small>${esc(dateText(p.PaymentDate))} · ${p.lines.map(l=>esc(l.Mode)).join(' / ')}</small>
-        ${p.Note ? `<small>${esc(p.Note)}</small>`:''}</span><b class="positive">${money(p.TotalAmount)}</b>${icon('edit')}</button>`).join('') || '<div class="empty">No payments yet.</div>');
+        ${p.Note ? `<small>${esc(p.Note)}</small>`:''}</span><b class="positive">${money(p.TotalAmount)}</b>${icon('chevron_right')}</button>`).join('') || '<div class="empty">No payments yet.</div>');
   }
   if(state.detailTab==='documents') {
     const upload=`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
     if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
-    return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(doc.FileId)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
+    return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}${doc.Url?.startsWith('https://drive.google.com/')?' · Open in Drive':''}</small></span>${icon('chevron_right')}</a>`).join(''));
   }
   if(state.detailTab==='audit') return panel('History','',(d.audit || []).map(a=>`<div class="item">${icon('history')}<span>${esc(a.Action)}<small>${esc(a.CreatedAt)}</small></span></div>`).join('') || '<div class="empty">No history yet.</div>');
   const entries=[
@@ -379,6 +381,7 @@ function renderBookingView() {
     ${input('Full Name *','customerName',d.customerName,'required placeholder="First, middle &amp; last name"')}
     <div class="pair">${input('Mobile No. *','mobile',d.mobile,'required placeholder="10-digit number"','tel')}
     ${input('Pin Code *','pinCode',d.pinCode,'required inputmode="numeric" placeholder="6-digit PIN"')}</div>
+    <div id="locations" aria-live="polite"></div>
     ${noteBox('address',d.address,'Village, taluka or nearby landmark')}
     ${input('Reference','reference',d.reference,'placeholder="Referred by (optional)"')}`);
   const voucher=group('Voucher &amp; Remarks',`
@@ -389,6 +392,7 @@ function renderBookingView() {
       <div class="modal-body split">${schedule}${customer}${voucher}</div>
       ${actions(editing?'Save Changes':'Next: Advance Payment '+icon('arrow_forward'))}
     </form>`,'wide');
+  setupBooking(modal.querySelector('form'));
 }
 async function submitStep1(e) {
   e.preventDefault();
@@ -552,7 +556,7 @@ async function deleteOrderPrompt(id) {
 function confirmCustomerRemoval(o) {
   setModal(header('Delete Customer','Customer ID · '+o.customerId)+`
     <form id="delete-form"><div class="modal-body stack">
-      <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers.</p>
+      <p>Deleting <b>${esc(o.customerName)}</b> permanently removes all their bookings, invoices, payments, documents, serial and plate numbers. Google Drive originals stay in Drive.</p>
       <div class="inset">${recordSummary(o)}</div>
       ${input('App password','password','','autocomplete="current-password" required','password')}
     </div>${actions('Delete Customer','closeModal()','Cancel',true)}</form>`);
@@ -585,20 +589,23 @@ function showUpload(id) {
   setModal(header(photo?'Upload Photo':'Upload Document','Order '+o.customerId)+`
     <form id="upload-form"><div class="modal-body stack">${contextStrip(o)}
       <label>Category<select id="doc-cat">${['Delivery photo','Aadhaar','Subsidy form','Invoice','Other'].map(x=>`<option>${x}</option>`).join('')}</select></label>
+      ${driveOptions()}
       <label>File *<input type="file" id="doc-file" required></label>
     </div>${actions(icon('upload_file')+'Upload')}</form>`);
   $('upload-form').onsubmit=async e=>{
     e.preventDefault();
     let file=$('doc-file').files[0];
     const category=$('doc-cat').value;
-    try { file=await shrinkImage(file); } catch {}
+    const token=$('drive-upload')?.checked ? await authorizeDrive() : '';
+    file=await compressDocument(file);
+    if(file.size>3145728) throw new Error('After compression the file must be under 3 MB.');
     const base64=await new Promise((resolve,reject)=>{
       const reader=new FileReader();
       reader.onload=()=>resolve(reader.result.split(',')[1]);
       reader.onerror=()=>reject(reader.error);
       reader.readAsDataURL(file);
     });
-    await afterSave(await run('uploadDocument',{orderId:id,category,fileName:file.name,mimeType:file.type,base64}),'documents');
+    await afterSave(await run('uploadDocument',{orderId:id,category,fileName:file.name,mimeType:file.type,base64},token),'documents');
     toast('Uploaded');
   };
 }
@@ -644,6 +651,7 @@ function renderSettingsView() {
   const fcfg = state.data.settings.invoiceFieldConfig || {};
   const archived = state.records.map((record,index)=>({record,index})).filter(({record})=>record.archived===record.orderIds.length);
   setContent(`<div class="page-title"><div><h1>Settings</h1><p>Manage billing, machines, UPI accounts and invoice fields.</p></div></div>
+    ${csvSection()}
     <section class="panel card" style="margin-bottom:16px">
       <header><h3>Customers (${state.records.length})</h3><small>Archived (${archived.length})</small></header>
       ${archived.map(({record,index})=>`<div class="item">
@@ -660,31 +668,16 @@ function renderSettingsView() {
       <div><label>Plate Prefix</label><input name="PlatePrefix" value="${esc(s.PlatePrefix || 'GJ/8552/193')}"></div>
       <div><label>Machines (one per line)</label><textarea name="Machines">${esc(s.Machines || '')}</textarea></div>
       <div><label>UPI Accounts (one per line)</label><textarea name="UPIAccounts">${esc(s.UPIAccounts || '')}</textarea></div>
-      <div class="full"><label>Invoice fields — tick to show on invoice, then set the sheet cell it fills</label>
-        <div class="table-wrap"><table><thead><tr><th>Show</th><th>Field</th><th>Value cell</th><th>Label cell (cleared if hidden)</th></tr></thead><tbody>
-        ${fields.map(f => { const c = fcfg[f.key] || {}; return `<tr><td><input type="checkbox" class="fld-show" data-k="${f.key}" ${c.show !== false ? 'checked' : ''} style="width:auto"></td><td>${esc(f.label)}</td><td><input class="fld-cell" data-k="${f.key}" value="${esc(c.cell || f.cell)}" style="width:90px"></td><td><input class="fld-label" data-k="${f.key}" value="${esc(c.labelCell === undefined ? f.labelCell : c.labelCell)}" style="width:90px"></td></tr>`; }).join('')}
-        </tbody></table></div></div>
+      ${settingsExtras(s,fields,fcfg)}
     </div><div class="form-actions"><button class="btn btn-primary">Save Settings</button></div></form>`);
 }
 
 async function submitSettings(e) {
   e.preventDefault();
   const p = Object.fromEntries(new FormData(e.target).entries());
-  const re = /^[A-Z]{1,2}[0-9]{1,4}$/, cfg = {}, used = {};
-  for (const box of document.querySelectorAll('.fld-show')) {
-    const k = box.dataset.k;
-    const cell = document.querySelector('.fld-cell[data-k="' + k + '"]').value.trim().toUpperCase();
-    const label = document.querySelector('.fld-label[data-k="' + k + '"]').value.trim().toUpperCase();
-    if (cell && !re.test(cell)) return toast('Invalid cell for ' + k + ': ' + cell, true);
-    if (label && !re.test(label)) return toast('Invalid label cell for ' + k + ': ' + label, true);
-    if (box.checked && cell) {
-      if (used[cell]) return toast('Cell ' + cell + ' is used by two fields', true);
-      used[cell] = 1;
-    }
-    cfg[k] = { show: box.checked, cell: cell, labelCell: label };
-  }
-  p.InvoiceFieldConfig = JSON.stringify(cfg);
-  await run('saveSettings', p); await refreshApp(); toast('Settings saved!');
+  p.StrictDelivery=$('strict-date').checked?'Yes':'No';
+  p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked}])));
+  await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');
 }
 
 function renderPaymentLogsView() {
@@ -702,9 +695,9 @@ function renderPaymentLogsView() {
 }
 function renderRegistriesView() {
   const r = state.registries;
-  const exported = new Set((r.exportedSerialNumbers || []).map(x=>String(x).toUpperCase()));
-  const downloaded = x=>exported.has(String(x.NumberId).toUpperCase());
-  const pending = r.serialNumbers.filter(x=>!downloaded(x)).length;
+  const exported = new Set(r.exportedPlateNumbers);
+  const downloaded = x => exported.has(x.NumberId);
+  const pending = r.plateNumbers.filter(x => x.Status === 'Assigned' && !downloaded(x)).length;
   const tabs = {
     plate:['Plate No.', r.plateNumbers, 'PlateNumber'],
     serial:['S/N', r.serialNumbers, 'SerialNumber'],
@@ -712,12 +705,12 @@ function renderRegistriesView() {
   };
   const [title,records,key] = tabs[state.regTab];
   const rows=records.map(x=>{
-    const invoice=state.regTab==='inv', serial=state.regTab==='serial';
+    const invoice=state.regTab==='inv', plate=state.regTab==='plate';
     const action=invoice?'printInvoice':'openOrder';
     return `<button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
       <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId)} · ${esc(x.CustomerName)}</small></span>
-      ${invoice ? '<span class="link">View Invoice</span>' : serial ?
+      ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
     </button>`;
@@ -725,22 +718,25 @@ function renderRegistriesView() {
   setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
     <section class="card panel registry"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
-    ${state.regTab==='serial' ? `<button class="btn btn-primary btn-sm" onclick="downloadSerialBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
+    ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
     ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
 }
-async function downloadSerialBatch(button) {
-  const r = state.registries || {}, exported = new Set((r.exportedSerialNumbers || []).map(x => String(x).toUpperCase()));
-  const rows = r.serialNumbers.filter(x => !exported.has(String(x.NumberId).toUpperCase()));
-  const values = rows.map(x => String(x.SerialNumber));
-  const ids = rows.map(x => String(x.NumberId));
-  if (!values.length) return toast('No new serial numbers to download');
+async function downloadPlateBatch(button) {
+  const { plateNumbers, exportedPlateNumbers } = state.registries;
+  const exported = new Set(exportedPlateNumbers);
+  const ids = plateNumbers.filter(x => x.Status === 'Assigned' && !exported.has(x.NumberId)).map(x => x.NumberId);
+  if (!ids.length) return;
   try {
     button.disabled = true;
-    await run('markSerialNumbersExported', ids);
-    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Serial Numbers"><Table><Row><Cell><Data ss:Type="String">Serial No</Data></Cell></Row>${values.map(x => `<Row><Cell><Data ss:Type="String">${esc(x)}</Data></Cell></Row>`).join('')}</Table></Worksheet></Workbook>`;
-    const url = URL.createObjectURL(new Blob([xml], { type: 'application/vnd.ms-excel' }));
-    const a = document.createElement('a'); a.href = url; a.download = `serial-numbers-${new Date().toISOString().slice(0,10)}.xls`; a.click(); URL.revokeObjectURL(url);
-    state.registries = await run('getRegistries'); if (state.view === 'registries') renderRegistriesView(); toast(`${values.length} serial numbers downloaded`);
+    await Promise.all([loadScript('/vendor/xlsx.js'),loadScript('/vendor/fflate.js')]);
+    const values = await run('exportPlateBatch', ids);
+    if (values.length) {
+      saveBatch(values);
+    } else {
+      toast('No new plate numbers to download');
+    }
+    state.registries = await run('getRegistries');
+    if (state.view === 'registries') renderRegistriesView();
   } catch (e) { toast(e.message, true); }
   finally { button.disabled = false; }
 }
@@ -749,9 +745,12 @@ document.addEventListener('DOMContentLoaded', () => { setTheme(localStorage.getI
 
 async function printInvoice(orderId) {
   const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
+  if(r.template) return customInvoice(r);
   let rows = '';
   for (let i = 1; i <= r.rows; i++) {
     rows += '<tr>' + cols.map(c => {
+      if(i===2 && c==='A' && r.logo) return '<td rowspan="3"><img width="90" style="max-height:75px;object-fit:contain" src="/api/file?id='+encodeURIComponent(r.logo)+'"></td>';
+      if(r.logo && c==='A' && [3,4].includes(i)) return '';
       const x = r.cells[c + i];
       const st = x ? 'padding:5px 8px;' + (x.b ? 'font-weight:700;' : '') + (x.big ? 'font-size:20px;' : '') + (x.h ? 'background:#e8f6ed;' : '') + (x.bd ? 'border:1px solid #333;' : '') : 'padding:5px 8px;';
       return '<td style="' + st + '">' + (x && x.t ? esc(x.t) : '&nbsp;') + '</td>';

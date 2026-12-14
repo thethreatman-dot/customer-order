@@ -12,10 +12,10 @@ module.exports = async (req, res) => {
     const { name, args } = req.body || {};
     const rpcName = String(name);
     const rpcArgs = Array.isArray(args) ? args : [];
-    if (rpcName === 'deleteCustomer') {
-      if (String(rpcArgs[1] || '') !== secret()) throw new Error('Incorrect password. Customer was not deleted.');
-      rpcArgs.splice(1, 1);
+    if (!/^(get|suggest)/.test(rpcName) && req.body.actionPassword !== secret()) {
+      throw new Error('Incorrect app password. No changes saved.');
     }
+    if (rpcName === 'setupDatabase') throw new Error('Unavailable');
     const result = await execute(pool, rpcName, rpcArgs);
     res.status(200).json({ ok: true, result });
   } catch (e) {
