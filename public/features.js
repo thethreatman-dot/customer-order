@@ -12,7 +12,7 @@ function loadScript(src){
 }
 
 function confirmAction(name){
-  const titles={saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
+  const titles={issueStandalone:'Issue invoice',attachInvoiceCustomer:'Create customer',saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
   return new Promise((resolve,reject)=>{
     const d=document.createElement('dialog');
     d.setAttribute('aria-label','Confirm action');
@@ -290,7 +290,7 @@ async function places(root,pin,address){
 }
 function setupBooking(form){
   const {dateOfVisit,expectedDeliveryDate,pinCode,address}=form.elements;
-  if(state.data.settings.raw.StrictDelivery==='Yes'){
+  if(dateOfVisit && expectedDeliveryDate && state.data.settings.raw.StrictDelivery==='Yes'){
     dateOfVisit.oninput=()=>expectedDeliveryDate.min=dateOfVisit.value?plusDays(dateOfVisit.value,1):'';
     dateOfVisit.oninput();
   }
@@ -329,10 +329,38 @@ async function importCsv(event){
   toast(count+' orders imported');
 }
 
+function replaceAsset(key){
+  const file=$(key),note=$('status-'+key);
+  const pdf=key==='TemplatePDF';
+  setModal(header(pdf?'Replace invoice template':'Replace logo')+`<div class="modal-body stack">
+    <button class="btn btn-secondary" id="asset-default">Set to default</button>
+    <small>${pdf?'Use the built-in invoice layout.':'Remove the uploaded logo. Logos printed in the PDF stay in place.'}</small>
+    <button class="btn btn-primary" id="asset-new">Add new</button>
+    <small>${pdf?'Choose a fillable PDF up to 2 MB.':'Choose a PNG logo.'} Changes apply when you save Settings.</small>
+  </div>`);
+  $('asset-default').onclick=()=>{
+    file.value='';
+    file.dataset.reset='yes';
+    note.textContent='Default selected · save to apply';
+    closeModal();
+  };
+  $('asset-new').onclick=()=>{
+    closeModal();
+    file.click();
+  };
+}
+function assetSelected(file){
+  if(!file.files.length)return;
+  delete file.dataset.reset;
+  $('status-'+file.id).textContent=file.files[0].name+' · save to apply';
+}
 function settingsExtras(s,fields,cfg){
-  const asset=(key,title,accept)=>`<div class="stack"><label>${title}<input type="file" id="${key}" accept="${accept}"></label>
-    ${s[key]?`<a class="link" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(s[key])}">View current file</a>
-    <label class="tick"><input id="clear-${key}" type="checkbox">Remove current file</label>`:''}</div>`;
+  const asset=(key,title,accept)=>`<div class="stack inset asset-choice">
+    <b>${title}</b>
+    <input type="file" id="${key}" accept="${accept}" hidden onchange="assetSelected(this)">
+    <small id="status-${key}">${s[key]?'Custom file':'Default'}</small>
+    <div class="row">${s[key]?`<a class="link" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(s[key])}">View current file</a>`:''}
+    <button type="button" class="btn btn-secondary btn-sm" onclick="replaceAsset('${key}')">Replace</button></div></div>`;
   return `
     <div class="stack full config">
       <div class="row"><h3>Invoice template</h3><button type="button" class="link" onclick="samplePDF()">${icon('download')}Sample PDF</button></div>
@@ -347,7 +375,7 @@ async function readAssets(){
   const assets={};
   for(const key of ['TemplatePDF','LogoPNG']){
     let file=$(key).files[0];
-    if($('clear-'+key)?.checked) assets[key]='';
+    if($(key).dataset.reset==='yes') assets[key]='';
     if(!file) continue;
     const pdf=key==='TemplatePDF';
     if(!pdf && file.size>150000)file=await shrinkImage(file,true);

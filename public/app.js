@@ -199,7 +199,7 @@ function orderCard(o, open=false) {
     </details></article>`;
 }
 function newButton() {
-  return `<button class="btn btn-primary mobile" onclick="startNewBooking()">${icon('add')}New Booking</button>`;
+  return `<button class="btn btn-primary mobile" onclick="openAddMenu()">${icon('add')}Add</button>`;
 }
 function renderDashboard() {
   const {summary:d,orders,suggestions:s} = state.data;
@@ -753,15 +753,140 @@ function showUpload(id) {
     toast('Saved · '+Math.ceil(file.size/1000)+' KB');
   };
 }
-function quickInvoiceButton() {
-  return `<button class="btn btn-secondary" onclick="openQuickInvoiceModal()" ${state.data.orders.some(o=>!issued(o))?'':'disabled title="No orders awaiting an invoice"'}>${icon('receipt_long')}Invoice</button>`;
+function openAddMenu(){
+  if(!state.data)return;
+  setModal(header('Add')+`<div class="modal-body stack add-menu">
+    <button class="card row" onclick="openQuickInvoiceModal()">${icon('receipt_long')}<span>Issue Invoice<small>Earlier booking or existing customer</small></span>${icon('chevron_right')}</button>
+    <button class="card row" onclick="startNewBooking()">${icon('person')}<span>Create Customer<small>New booking and advance payment</small></span>${icon('chevron_right')}</button>
+  </div>`);
 }
-function openQuickInvoiceModal() {
-  const options=state.data.orders.map(o=>`<option value="${esc(o.orderId)}" ${issued(o)?'disabled':''}>${esc(o.customerName)} (${esc(o.customerId)})${issued(o)?' · Issued':''}</option>`);
-  setModal(header('Create Invoice')+`<form onsubmit="event.preventDefault();return openInvoiceModal($('qi-ord').value)">
-    <div class="modal-body"><label>Customer<select required id="qi-ord"><option value="">Select customer…</option>${options.join('')}</select></label></div>
-    ${actions('Continue '+icon('arrow_forward'))}</form>`);
+function quickInvoiceButton(){
+  return `<button class="btn btn-secondary" onclick="openQuickInvoiceModal()">${icon('receipt_long')}Invoice</button>`;
 }
+function searchInvoiceCustomers(){
+  const q=$('buyer-query').value.trim().toLowerCase();
+  const terms=q.split(/\s+/);
+  const results=state.data.orders.filter(o=>{
+    const values=Object.values(o).join(' ').toLowerCase();
+    const extra=[dateText(o.dateOfVisit),dateText(o.expectedDeliveryDate),dateText(o.deliveryDate),
+      o.plateNumber?.replace(/\/(\d+)$/,(_,n)=>'/'+n.padStart(6,'0')),money(o.totalBill),money(o.balanceDue)].join(' ').toLowerCase();
+    return terms.every(t=>values.includes(t)||extra.includes(t));
+  });
+  $('buyer-options').innerHTML=results.map(o=>{
+    const status=issued(o)?'Issued · '+o.invoiceNumber:o.voucher==='Yes'?'Issue invoice':'Voucher No';
+    const info=[o.customerId,o.machine,o.mobile,o.reference,o.address,o.serialNumber&&'S/N '+o.serialNumber].filter(Boolean);
+    return `<button type="button" class="item" onclick="selectInvoiceCustomer('${esc(o.orderId)}')">
+      <span><b>${esc(o.customerName)}</b><small>${esc(info.join(' · '))}</small></span>
+      <small class="${o.voucher==='Yes'&&!issued(o)?'positive':''}">${esc(status)}</small>${icon('chevron_right')}</button>`;
+  }).join('')||'<p class="empty">No matching bookings. Use the form below for an earlier booking.</p>';
+}
+async function selectInvoiceCustomer(id){
+  closeModal();
+  await openOrder(id);
+  if(state.view!=='profile'||state.selected.order.orderId!==id)return;
+  if(issued(state.selected.order))return toast('Already issued. Use View Invoice in the profile.');
+  await openInvoiceModal(id);
+}
+async function openQuickInvoiceModal(){
+  const request=++version;
+  const data=await run('getBootstrap');
+  if(request!==version)return;
+  state.data=data;
+  const s=data.settings;
+  const blocked=s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
+  const picker=`<details class="card buyer-picker" ${blocked?'open':''}>
+    <summary>${icon('list_alt')}Select from existing ${icon('expand_more')}</summary>
+    <input id="buyer-query" aria-label="Search existing customers" type="search" placeholder="Name, ID, village, reference, S/N, mobile…" oninput="searchInvoiceCustomers()">
+    <div id="buyer-options"></div>
+  </details>`;
+  const body=blocked?'<div class="card">No plates available for new invoices. Add numbers or change mode in Settings.</div>':`
+    <p>For a booking made before this app, enter the bill details below. You can add the customer after issuing the invoice.</p>
+    <div class="invoice-columns">
+    ${group('Bill to',`
+      ${input('Full name *','customerName','','required autocomplete="off"')}
+      <div class="pair">${input('Mobile *','mobile','','required inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="10 digits"','tel')}
+      ${input('PIN code *','pinCode','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits"')}</div>
+      <div id="locations"></div>
+      ${noteBox('address','','Village, taluka and district')}
+      <label>Machine *<input name="machine" required list="invoice-machines" placeholder="Select or type machine">
+        <datalist id="invoice-machines">${s.machines.map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist></label>
+    `)}
+    ${group('Invoice details',`
+      ${numberFields({},true)}
+      ${input('Before GST (₹) *','totalBill',s.defaultTotalBill,'min="0.01" max="9999999999.99" required step="0.01" oninput="previewGST(this.form)" '+(s.lockTotalBill?'readonly':''),'number')}
+      <small>HSN / SAC · ${esc(s.hsn)}</small>
+      <div class="tax-preview"></div>
+      <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>Confirm voucher applied</label>
+    `)}
+    </div>`;
+  setModal(header('Issue Invoice')+`<form id="standalone">
+    <div class="modal-body stack">${picker}${body}</div>
+    ${blocked?'':actions('Issue Invoice')}
+  </form>`,'wide');
+  searchInvoiceCustomers();
+  $('buyer-query').onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
+  if(blocked)return;
+  const form=$('standalone');
+  form.elements.invoiceNumber.readOnly=true;
+  previewGST(form);
+  setupBooking(form);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const p=Object.fromEntries(new FormData(form));
+    const result=await run('issueStandalone',{...p,cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
+    showSavedInvoice(result,true);
+    await refreshApp();
+  };
+}
+
+function showSavedInvoice(r,ask=false){
+  const url='/api/file?id='+encodeURIComponent(r.fileId);
+  const buyer=r.standalone;
+  const question=buyer?`<div class="save-buyer inset">
+    <b>Add ${esc(buyer.Name)} as a new customer?</b>
+    <p>The invoice is already saved under Reports → Invoices.</p>
+    <div class="pair"><button class="btn btn-secondary" id="skip-buyer">No, invoice only</button>
+    <button class="btn btn-primary" id="link-buyer">Yes, add customer</button></div>
+  </div>`:'';
+  setModal(header('Invoice #'+r.invoiceNumber,buyer?'Saved in Reports':'Saved in Docs')+`<div class="modal-body stack">
+    ${ask?question:''}
+    <iframe title="Invoice PDF" src="${url}" style="width:100%;height:${ask?'40':'60'}vh;border:none"></iframe></div>
+    <footer class="form-actions invoice-actions">
+      ${buyer&&!ask?'<button class="link" id="link-buyer">Add customer</button>':''}
+      <a class="btn btn-secondary" target="_blank" rel="noopener" href="${url}">Open / Print</a>
+      <a class="btn btn-primary" href="${url}" download="Invoice-${esc(r.invoiceNumber)}.pdf">Download PDF</a></footer>`,'print-sheet');
+  if(buyer){
+    $('link-buyer').onclick=()=>addInvoiceCustomer(r);
+    if(ask)$('skip-buyer').onclick=()=>showSavedInvoice(r);
+  }
+}
+
+function addInvoiceCustomer(r){
+  const b=r.standalone,required=state.data.settings.requiredCustomerFields.includes('reference');
+  setModal(header('Create Customer','Invoice #'+r.invoiceNumber)+`<form id="link-customer">
+    <div class="modal-body stack">
+      <div class="inset"><b>${esc(b.Name)}</b><p>${esc(b.Mobile)} · ${esc(b.Machine)}</p>
+        <p>${esc(b.Address)} · ${esc(b.PinCode)}</p></div>
+      <p>The invoice and plate will be linked to a new booking. Balance due starts at ${money(b.totalBill)}. Record earlier payments from the profile.</p>
+      <div class="pair">${input('Visit date *','dateOfVisit','','required','date')}
+        ${input('Expected delivery *','expectedDeliveryDate','','required','date')}</div>
+      ${input('Reference'+(required?' *':''),'reference','',required?'required':'')}
+      ${noteBox('remarks','','Booking notes (optional)')}
+    </div>${actions('Create Customer','closeModal()','Back')}
+  </form>`);
+  const form=$('link-customer');
+  form.querySelector('.btn-secondary').onclick=()=>showSavedInvoice(r,true);
+  if(state.data.settings.raw.StrictDelivery==='Yes'){
+    form.elements.dateOfVisit.oninput=()=>form.elements.expectedDeliveryDate.min=form.elements.dateOfVisit.value?plusDays(form.elements.dateOfVisit.value,1):'';
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const detail=await run('attachInvoiceCustomer',b.OrderId,Object.fromEntries(new FormData(form)));
+    await afterSave(detail,'documents');
+    toast('Customer created and invoice linked');
+  };
+}
+
 async function openInvoiceModal(orderId) {
   const o=await getFormOrder(orderId);
   if(!o) return;
@@ -897,10 +1022,10 @@ function renderRegistriesView() {
   const [title,records,key] = tabs[state.regTab];
   const rows=records.map(x=>{
     const invoice=state.regTab==='inv', plate=state.regTab==='plate';
-    const action=invoice?'printInvoice':'openOrder';
+    const action=invoice||!x.CustomerId?'printInvoice':'openOrder';
     return `<button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
-      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId)} · ${esc(x.CustomerName)}</small></span>
+      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId || "Invoice only")} · ${esc(x.CustomerName)}</small></span>
       ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
@@ -936,14 +1061,7 @@ document.addEventListener('DOMContentLoaded', () => { setTheme(localStorage.getI
 
 async function printInvoice(orderId) {
   const r = await run('getInvoicePrintData', orderId), cols = 'ABCDEF'.split('');
-  if(r.fileId){
-    const url='/api/file?id='+encodeURIComponent(r.fileId);
-    setModal(header('Invoice #'+r.invoiceNumber,'Saved in Docs')+`<div class="modal-body">
-      <iframe title="Invoice PDF" src="${url}" style="width:100%;height:60vh;border:none"></iframe></div>
-      <footer class="form-actions"><a class="btn btn-secondary" target="_blank" rel="noopener" href="${url}">Open / Print</a>
-      <a class="btn btn-primary" href="${url}" download="Invoice-${esc(r.invoiceNumber)}.pdf">Download PDF</a></footer>`,'print-sheet');
-    return;
-  }
+  if(r.fileId)return showSavedInvoice(r);
   if(r.template) return customInvoice(r);
   let rows = '';
   for (let i = 1; i <= r.rows; i++) {

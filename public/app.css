@@ -428,3 +428,22 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 @container (max-width:730px){
   .orders-page .order-list {grid-template-columns:1fr}
 }
+
+.add-menu .row {text-align:left;justify-content:start;gap:14px;font-size:16px}
+.add-menu .row span {flex:1}
+.add-menu .row i,.buyer-picker summary i {color:var(--primary)}
+.add-menu small,.buyer-picker small,.save-buyer p {margin-top:4px}
+.add-menu .row:hover,.buyer-picker .item:hover {background:var(--soft)}
+.buyer-picker summary {display:flex;align-items:center;gap:10px;font-weight:600;color:var(--primary);list-style:none}
+.buyer-picker summary i:last-child {margin-left:auto}
+.buyer-picker[open] summary i:last-child {transform:rotate(180deg)}
+#buyer-query {margin:14px 0 8px}
+#buyer-options {max-height:28vh;overflow:auto;overscroll-behavior:contain}
+#buyer-options .item {padding-inline:4px}
+#buyer-options .item>small {max-width:30%;overflow-wrap:anywhere}
+.invoice-columns {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.save-buyer,.asset-choice {overflow-wrap:anywhere}
+.save-buyer .pair {margin-top:14px}
+.save-buyer button {font-size:13px;padding:8px}
+.asset-choice .row,.invoice-actions {flex-wrap:wrap}
+@media(min-width:730px){.invoice-columns {grid-template-columns:repeat(2,minmax(0,1fr))}}
