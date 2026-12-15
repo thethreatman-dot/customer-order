@@ -116,6 +116,7 @@ function filterPanel(pay=false){
       <small id="range-note" aria-live="polite"></small>
       ${pay?opts('Payment mode','mode',['All modes','Cash','UPI','Cheque'])+opts('Sort by','sort',['Latest first','Oldest first','Highest amount','Lowest amount']):
         opts('Balance due','balance',['Any balance','Above ₹50,000','Unpaid balance','Fully paid'])+
+        opts('Voucher','voucher',['All vouchers','Yes','No'])+
         opts('Status','status',['All orders','Booked','Delivered'])+
         opts('Machine','machine',['All machines',...new Set(state.data.orders.map(o=>o.machine))])+
         opts('Sort by','sort',['Default','Delivery date','Latest delivery','Highest balance','Lowest balance','Newest first'])}
@@ -135,6 +136,7 @@ function applyFilters(items){
   const f=state.criteria=Object.fromEntries(new FormData($('criteria')));
   const dateMatches=dateTest(f);
   const matches=items.filter(o=>{
+    if(f.voucher!=='All vouchers'&&f.voucher!==o.voucher)return false;
     if(f.status!=='All orders' && f.status!==o.status) return false;
     if(f.machine!=='All machines' && f.machine!==o.machine) return false;
     if(f.balance==='Above ₹50,000' && o.balanceDue<=50000 || f.balance==='Unpaid balance' && o.balanceDue<=0 || f.balance==='Fully paid' && o.balanceDue>0) return false;
@@ -331,7 +333,7 @@ function settingsExtras(s,fields,cfg){
   const asset=(key,title,accept)=>`<div class="stack"><label>${title}<input type="file" id="${key}" accept="${accept}"></label>
     ${s[key]?`<a class="link" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(s[key])}">View current file</a>
     <label class="tick"><input id="clear-${key}" type="checkbox">Remove current file</label>`:''}</div>`;
-  return `<label class="tick full"><input id="strict-date" type="checkbox" role="switch" ${s.StrictDelivery==='Yes'?'checked':''}>Require expected delivery after visit day</label>
+  return `
     <div class="stack full config">
       <div class="row"><h3>Invoice template</h3><button type="button" class="link" onclick="samplePDF()">${icon('download')}Sample PDF</button></div>
       <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>

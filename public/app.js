@@ -71,11 +71,6 @@ function toast(msg, isError = false) {
   t.classList.add('show'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('show'), 3200);
 }
 function editedBadge(flag) { return flag ? '<span class="edited-tag">edited</span>' : ''; }
-function deriveSerialFromPlate(plate) {
-  const m = /(\d{3})$/.exec(String(plate || '').trim()) || /(\d+)$/.exec(String(plate || '').trim());
-  return m ? m[1].slice(-3).padStart(3, '0') : '';
-}
-
 function setModal(html, kind = '') {
   version++;
   modal.className = kind;
@@ -211,7 +206,7 @@ function renderDashboard() {
   const upcoming = orders.filter(o=>o.status!=='Delivered').slice(0,6);
   setContent(`<header class="dashboard-head">
     <div class="page-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div>${newButton()}</div>
-    <div class="inset next"><span>Next Inv: <code>${esc(s.invoiceNumber)}</code></span><span>Next Plate: <code>${esc(s.plateNumber)}</code></span></div>
+    <div class="inset next"><span>Next Inv: <code>${esc(s.invoiceNumber)}</code></span><span>Next Plate: <code>${esc(s.plateNumber||(state.data.settings.plateOptions.mode==='custom'?'Custom':'None available'))}</code></span></div>
     </header>
     <div class="overview">
       <section class="card finance">
@@ -232,7 +227,10 @@ function renderOrders() {
 }
 function filterOrders() {
   const q=state.search.trim().toLowerCase();
-  const items=state.data.orders.filter(o=>[o.customerName,o.customerId,o.mobile,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
+  const numberQuery=/^\d{1,6}$/.test(q)?String(Number(q)):'';
+  const ucc=q.split('/').map((x,i)=>i?String(Number(x)):x).join('/');
+  const items=state.data.orders.filter(o=>(o.plateNumber && ((numberQuery&&String(Number(o.plateNumber.split('/').pop()))===numberQuery)||
+    (q.includes('/')&&o.plateNumber.toLowerCase().split('/').map((x,i)=>i?String(Number(x)):x).join('/')===ucc)))||[o.customerName,o.customerId,o.mobile,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
   applyFilters(items);
   $('orders').innerHTML = items.map(o=>orderCard(o)).join('') || '<div class="empty">No matching orders.</div>';
 }
@@ -294,8 +292,8 @@ function renderProfile() {
     </header>
     <div class="profile-grid">
       <div class="stack">
-        <section class="hero"><h1>${esc(c.Name)}</h1><p>${esc(o.machine)}</p>
-          <div class="row">${badge(o)}<a class="call" href="tel:${tel}">${icon('call')} Call</a></div></section>
+        <section class="hero"><h1>${esc(c.Name||o.customerId)}</h1><p>${esc(o.machine)}</p>
+          <div class="row">${badge(o)}${tel?`<a class="call" href="tel:${tel}">${icon('call')} Call</a>`:''}</div></section>
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
@@ -378,13 +376,7 @@ function renderBookingView() {
     <label>Machine *<select name="machine" required>${machines.map(m=>`<option ${m===d.machine?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
     ${input('Customer ID *<small class="hint">Auto-assigned</small>','customerId',d.customerId,'readonly')}
     <div class="pair">${input('Date of Visit *','dateOfVisit',d.dateOfVisit,'required','date')}${input('Expected Delivery *','expectedDeliveryDate',d.expectedDeliveryDate,'required','date')}</div>`,'* Required');
-  const customer=group('Customer Details',`
-    ${input('Full Name *','customerName',d.customerName,'required placeholder="First, middle &amp; last name"')}
-    <div class="pair">${input('Mobile No. *','mobile',d.mobile,'required placeholder="10-digit number"','tel')}
-    ${input('Pin Code *','pinCode',d.pinCode,'required inputmode="numeric" placeholder="6-digit PIN"')}</div>
-    <div id="locations" aria-live="polite"></div>
-    ${noteBox('address',d.address,'Village, taluka or nearby landmark')}
-    ${input('Reference','reference',d.reference,'placeholder="Referred by (optional)"')}`);
+  const customer=customerDetails(d,settings.requiredCustomerFields);
   const voucher=group('Voucher &amp; Remarks',`
     <div><label>Voucher Applied *</label><div class="pair voucher">${['No','Yes'].map(v=>`<label><input type="radio" name="voucher" value="${v}" ${v===d.voucher?'checked':''}><span>${v}</span></label>`).join('')}</div></div>
     ${noteBox('remarks',d.remarks,'Delivery notes or special instructions (optional)')}`);
@@ -517,17 +509,129 @@ function openPayment(p) {
     toast('Payment saved');
   };
 }
-function numberFields(o, invoice=false) {
-  const s=state.data.suggestions, locked=issued(o);
-  const field=(label,key,fallback,attrs='')=> input(label+' *',key,o[key] || fallback,
-    locked && o[key] ? 'readonly' : 'required '+attrs);
-  return `<div class="pair">
-    ${field('Invoice No.','invoiceNumber',s.invoiceNumber)}
-    ${invoice ? input('Invoice Date *','invoiceDate',o.deliveryDate||today(),'required','date') : field('Serial No.','serialNumber',s.serialNumber)}
-    </div>
-    ${field('Plate No.','plateNumber',s.plateNumber,`oninput="this.form.serialNumber.value=deriveSerialFromPlate(this.value)"`)}
-    ${invoice ? field('Serial No.','serialNumber',s.serialNumber):''}`;
+
+const customerFields={customerName:'Full Name',mobile:'Mobile No.',pinCode:'Pin Code',address:'Address',reference:'Reference'};
+function customerDetails(d,required){
+  function control(key,placeholder,type='text'){
+    const must=required.includes(key);
+    const label=customerFields[key]+(must?' *':'');
+    const extra=(must?'required ':'')+'placeholder="'+placeholder+'"'+(key==='pinCode'?' inputmode="numeric"':'');
+    if(key==='address')return `<label>${label}<textarea name="address" ${extra}>${esc(d.address)}</textarea></label>`;
+    return input(label,key,d[key],extra,type);
+  }
+  return group('Customer Details',`
+    ${control('customerName','First, middle &amp; last name')}
+    <div class="pair">${control('mobile','10-digit number','tel')}${control('pinCode','6-digit PIN')}</div>
+    <div id="locations" aria-live="polite"></div>
+    ${control('address','Village, taluka or nearby landmark')}
+    ${control('reference','Referred by')}`,required.length?'* Required':'All optional');
 }
+function customerOptions(settings){
+  return `<p>Choose which customer details must be filled in when booking or editing. Other fields stay optional.</p>
+    <div class="choices">${Object.entries(customerFields).map(([key,label])=>`<label class="tick">
+      <input type="checkbox" class="customer-required" value="${key}" ${settings.requiredCustomerFields.includes(key)?'checked':''}>${label}</label>`).join('')}</div>
+    <label class="tick"><input id="strict-date" type="checkbox" role="switch" ${settings.raw.StrictDelivery==='Yes'?'checked':''}>Require expected delivery after visit day</label>`;
+}
+function plateSettings(settings){
+  const p=settings.plateOptions;
+  const modes=[
+    ['increment','Automatic · sequence','Start at your chosen number and fill available gaps.'],
+    ['list','Automatic · from list','Use the first available number in the order you enter.'],
+    ['custom','Custom','Enter the last digits when issuing the invoice.']
+  ];
+  return `<div class="plate-config stack" oninput="platePreview(this)" onchange="platePreview(this)">
+    <div class="pair">
+      ${input('Plate / UCC prefix','PlatePrefix',settings.platePrefix,'required maxlength="20"')}
+      ${input('Year','PlateYear',settings.plateYear,'required pattern="[0-9]{4}" inputmode="numeric" maxlength="4"')}
+    </div>
+    <fieldset><legend>Allocation mode</legend>
+    ${modes.map(([id,label,description])=>`<label class="mode-choice">
+      <input type="radio" name="PlateMode" value="${id}" ${id===p.mode?'checked':''}>
+      <span><b>${label}</b><small>${description}</small></span></label>`).join('')}
+    </fieldset>
+    <div id="sequence-config">${input('Starting number','PlateStart',p.start,'min="1" max="999999" step="1"','number')}</div>
+    <label id="list-config">Plate numbers
+      <textarea name="PlateList" rows="5" placeholder="144, 810, 235">${p.list.join('\n')}</textarea>
+      <small>Paste last digits separated by commas, spaces or new lines. Repeated numbers are counted once.</small>
+    </label>
+    <div class="inset" id="plate-preview" aria-live="polite"></div>
+    <small>Plates already assigned in any mode are skipped. Both XLS files use six digits after the year.</small>
+  </div>`;
+}
+function platePreview(box){
+  const f=box.closest('form').elements,mode=f.PlateMode.value,preview=$('plate-preview');
+  const p=state.data.settings.plateOptions;
+  box.closest('details').querySelector('summary small').textContent=box.querySelector('input:checked').nextElementSibling.querySelector('b').textContent;
+  $('sequence-config').hidden=f.PlateStart.disabled=mode!=='increment';
+  $('list-config').hidden=f.PlateList.disabled=mode!=='list';
+  f.PlateStart.required=mode==='increment';
+  f.PlateList.required=mode==='list';
+  const parts=/^([A-Z]{2})\/(\d{1,5})\/(\d{1,4})$/.exec(f.PlatePrefix.value.trim().toUpperCase());
+  if(!parts||!/^\d{4}$/.test(f.PlateYear.value)){preview.textContent='Enter a prefix like GJ/08552/0193 and a four-digit year.';return;}
+  const base=parts[1]+'/'+parts[2].padStart(5,'0')+'/'+parts[3].padStart(4,'0')+'/'+f.PlateYear.value+'/';
+  const used=new Set(p.taken);
+  let n=144,note='';
+  if(mode!=='custom'&&base!==p.base){preview.textContent='Series changed. Save settings to check availability for this series.';return;}
+  if(mode==='increment'){
+    n=Number(f.PlateStart.value);
+    if(!Number.isInteger(n)||n<1||n>999999){preview.textContent='Enter a starting number from 1 to 999999.';return;}
+    while(used.has(n))n++;
+  }else if(mode==='list'){
+    const entries=f.PlateList.value.split(/[\s,;]+/).filter(Boolean);
+    const list=new Set();
+    for(const entry of entries){
+      const digits=entry.split('/').pop();
+      if(!/^\d{1,6}$/.test(digits)||!Number(digits)){preview.textContent='Check entry: '+entry;return;}
+      list.add(Number(digits));
+    }
+    const available=[...list].filter(x=>!used.has(x));
+    n=available[0];
+    const skipped=[...list].filter(x=>used.has(x));
+    note=`<small>${available.length} available · ${skipped.length} already assigned</small>`;
+    if(skipped.length)note+=`<small>Skipped · ${skipped.slice(0,10).join(', ')}${skipped.length>10?'…':''}</small>`;
+  }
+  preview.innerHTML=note+(!n||n>999999?'No available numbers. Add numbers or change mode.':
+    `<span>${mode==='custom'?'Example for 144':'Next available'}</span><code>${esc(base+String(n).padStart(4,'0'))}</code>`);
+}
+function customPlate(field){
+  const p=state.data.settings.plateOptions;
+  const n=Number(field.value);
+  const valid=/^\d{1,6}$/.test(field.value)&&n>0;
+  const taken=valid&&p.taken.includes(n);
+  const msg=taken?'Already assigned. Choose another number.':valid?'':'Enter digits from 1 to 999999.';
+  field.setCustomValidity(msg);
+  $('custom-code').textContent=msg||p.base+String(n).padStart(4,'0');
+  $('custom-code').classList.toggle('negative',!!msg);
+  field.form.elements.serialNumber.value=valid?String(n).padStart(3,'0'):'';
+}
+function numberFields(o,invoice=false){
+  const s=state.data.suggestions,locked=issued(o),p=state.data.settings.plateOptions;
+  const custom=!locked&&p.mode==='custom';
+  const plate=locked?o.plateNumber:s.plateNumber;
+  const serial=locked?o.serialNumber:custom?'':s.serialNumber;
+  const serialInput=input('Serial No. *','serialNumber',serial,locked?'readonly':'required');
+  return `<div class="pair">
+    ${input('Invoice No. *','invoiceNumber',locked?o.invoiceNumber:s.invoiceNumber,locked?'readonly':'required')}
+    ${invoice?input('Invoice Date *','invoiceDate',o.deliveryDate||today(),'required','date'):serialInput}
+    </div>
+    ${custom?`<label>Plate No. / UCC · last digits *
+      <input name="plateNumber" inputmode="numeric" pattern="[0-9]{1,6}" maxlength="6" required placeholder="144" oninput="customPlate(this)">
+      <small id="custom-code" aria-live="polite">${esc(p.base)}…</small></label>`:
+      input('Plate No. / UCC','plateNumber',plate,'readonly')}
+    ${invoice?serialInput:''}`;
+}
+function allocationBlocked(o){
+  if(issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
+  setModal(header('No available plates',o.customerId)+`<div class="modal-body"><p>Add available numbers or switch allocation mode in Settings.</p></div>
+    <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    <button class="btn btn-primary" onclick="closeModal();showView('settings')">Plate settings</button></footer>`);
+  return true;
+}
+function settingsGroup(label,hint,body,open=false){
+  return `<details class="card settings-group" ${open?'open':''}><summary><span>${label}<small>${hint}</small></span>${icon('expand_more')}</summary>
+    <div class="stack settings-body">${body}</div></details>`;
+}
+
 async function getFormOrder(id) {
   const request=++version;
   const s=await run('getBootstrap');
@@ -540,6 +644,7 @@ async function getFormOrder(id) {
 async function openDelivery(orderId) {
   const o=await getFormOrder(orderId);
   if(!o) return;
+  if(allocationBlocked(o))return;
   const editing=o.status==='Delivered';
   const delivery=group('Delivery Details',`
     ${input('Delivery Date *','deliveryDate',o.deliveryDate || today(),'required','date')}
@@ -660,6 +765,14 @@ async function openInvoiceModal(orderId) {
     await openOrder(orderId);
     return toast('Invoice already issued. Use View Invoice.');
   }
+  if(o.voucher!=='Yes'){
+    setModal(header('Voucher required',o.customerName)+`<div class="modal-body stack">
+      <p>Voucher Applied is set to No. Edit this booking, change it to Yes and save before issuing an invoice.</p>
+    </div><footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    <button class="btn btn-primary" onclick="editOrder('${esc(o.orderId)}')">${icon('edit')}Edit Booking</button></footer>`);
+    return;
+  }
+  if(allocationBlocked(o))return;
   setModal(header('Create Invoice','Order '+o.customerId)+`
     <form id="invoice-form"><div class="modal-body stack">
       ${contextStrip(o)}
@@ -686,16 +799,13 @@ function renderSettingsView() {
   const fields = state.data.settings.invoiceFields || [];
   const fcfg = state.data.settings.invoiceFieldConfig || {};
   const archived = state.records.map((record,index)=>({record,index})).filter(({record})=>record.archived===record.orderIds.length);
-  setContent(`<div class="page-title"><div><h1>Settings</h1><p>Manage billing, machines, UPI accounts and invoice fields.</p></div></div>
-    ${csvSection()}
-    <section class="panel card" style="margin-bottom:16px">
-      <header><h3>Customers (${state.records.length})</h3><small>Archived (${archived.length})</small></header>
-      ${archived.map(({record,index})=>`<div class="item">
-        <span><code>${esc(record.customerId)}</code> · ${esc(record.customerName)}<small>${recordSummary(record)}</small></span>
-        <button type="button" class="negative" aria-label="Delete archived customer ${esc(record.customerId)}" onclick="confirmCustomerRemoval(state.records[${index}])">${icon('delete')}Delete</button>
-      </div>`).join('')}
-    </section>
-    <form class="card" onsubmit="return submitSettings(event)"><div class="form-grid">
+  const settings=state.data.settings;
+  const mode={increment:'Automatic sequence',list:'From list',custom:'Custom entry'}[settings.plateOptions.mode];
+  setContent(`<div class="page-title"><div><h1>Settings</h1><p>Choose a section to edit, then save your changes.</p></div></div>
+    <form class="stack preferences" onsubmit="return submitSettings(event)">
+      ${settingsGroup('Plate numbers &amp; UCC',mode,plateSettings(settings),true)}
+      ${settingsGroup('Customer details','Required fields and delivery dates',customerOptions(settings))}
+      ${settingsGroup('Billing &amp; GST','Base amount, tax rates and HSN / SAC',`<div class="form-grid">
       <div><label>Default Total Bill Amount (₹) · Before GST</label><input name="DefaultTotalBill" required min="0" step="0.01" oninput="previewGST(this.form)" type="number" value="${esc(s.DefaultTotalBill || '149000')}"></div>
       <div><label>Lock Total Bill on Form?</label><select name="LockTotalBill"><option value="Yes" ${(s.LockTotalBill || 'Yes') === 'Yes' ? 'selected' : ''}>Yes (Settings only)</option><option value="No" ${s.LockTotalBill === 'No' ? 'selected' : ''}>No</option></select></div>
       <section class="stack config full">
@@ -708,28 +818,45 @@ function renderSettingsView() {
         <div class="tax-preview" aria-live="polite"></div>
         <small>Rates apply to bookings without an invoice. Issued totals stay fixed. CSV totalBill is before GST.</small>
       </section>
-      <details class="config full"><summary>Invoice bank details</summary>
+      </div>`)}
+      ${settingsGroup('Invoice setup','Numbering, template, logo and fields',`
+      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
+        ${settingsExtras(s,fields,fcfg)}`)}
+      ${settingsGroup('Bank details','Account printed on the invoice',`
         <div class="form-grid">
           ${input('Account holder','AccountHolder',s.AccountHolder)}
           ${input('Bank and branch','BankAndBranch',s.BankAndBranch)}
           ${input('Account number','AccountNumber',s.AccountNumber)}
           ${input('IFSC','IFSC',s.IFSC)}
         </div>
-      </details>
+      `)}
+      ${settingsGroup('Business &amp; booking options','Address, machines and UPI accounts',`<div class="form-grid">
       <div><label>Business Name</label><input name="BusinessName" value="${esc(s.BusinessName || '')}"></div>
       <div><label>Business Address</label><input name="BusinessAddress" value="${esc(s.BusinessAddress || '')}"></div>
-      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
-      <div><label>Plate Prefix</label><input name="PlatePrefix" value="${esc(s.PlatePrefix || 'GJ/8552/193')}"></div>
       <div><label>Machines (one per line)</label><textarea name="Machines">${esc(s.Machines || '')}</textarea></div>
       <div><label>UPI Accounts (one per line)</label><textarea name="UPIAccounts">${esc(s.UPIAccounts || '')}</textarea></div>
-      ${settingsExtras(s,fields,fcfg)}
-    </div><div class="form-actions"><button class="btn btn-primary">Save Settings</button></div></form>`);
+      </div>`)}
+      <div class="form-actions"><button class="btn btn-primary">${icon('check')} Save Settings</button></div>
+    </form>
+    <h2 class="records-title">Customer records</h2>
+    ${csvSection()}
+    <section class="panel card" style="margin-bottom:16px">
+      <header><h3>Customers (${state.records.length})</h3><small>Archived (${archived.length})</small></header>
+      ${archived.map(({record,index})=>`<div class="item">
+        <span><code>${esc(record.customerId)}</code> · ${esc(record.customerName)}<small>${recordSummary(record)}</small></span>
+        <button type="button" class="negative" aria-label="Delete archived customer ${esc(record.customerId)}" onclick="confirmCustomerRemoval(state.records[${index}])">${icon('delete')}Delete</button>
+      </div>`).join('')}
+    </section>`);
+  const form=document.querySelector('.preferences');
+  form.addEventListener('invalid',e=>{const section=e.target.closest('details');if(section)section.open=true;},true);
+  platePreview(form.querySelector('.plate-config'));
   previewGST(document.querySelector('[name="DefaultTotalBill"]').form);
 }
 
 async function submitSettings(e) {
   e.preventDefault();
   const p = Object.fromEntries(new FormData(e.target).entries());
+  p.RequiredCustomerFields=JSON.stringify([...e.target.querySelectorAll('.customer-required:checked')].map(box=>box.value));
   p.StrictDelivery=$('strict-date').checked?'Yes':'No';
   p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked}])));
   await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');

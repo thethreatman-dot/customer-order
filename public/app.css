@@ -360,3 +360,28 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 .finance .bill-tax strong {font-size:14px}
 .config summary {font-weight:600;color:var(--primary)}
 .config summary+.form-grid {margin-top:14px}
+
+.preferences{gap:12px}
+.settings-group{padding:0}
+.settings-group>summary{display:flex;align-items:center;justify-content:space-between;list-style:none;padding:16px;font:600 16px/22px var(--headline)}
+.settings-group>summary::-webkit-details-marker{display:none}
+.settings-group>summary small,.mode-choice small,.plate-config small{display:block;color:var(--muted);font:400 13px/19px 'Instrument Sans',Arial,sans-serif;margin-top:3px}
+.settings-group[open]>summary{color:var(--primary);border-bottom:1px solid var(--line)}
+.settings-group[open]>summary i{transform:rotate(180deg)}
+.settings-body{padding:16px}
+.plate-config fieldset{margin:0;padding:0;border:0;min-width:0;display:grid;gap:8px}
+.plate-config legend{padding:0 0 8px;font-weight:600}
+.mode-choice{display:flex;gap:12px;align-items:center;cursor:pointer;border:1px solid var(--line);padding:12px;border-radius:12px}
+.mode-choice input[type=radio]{appearance:auto;min-height:18px;height:18px;width:18px;flex:none;accent-color:var(--primary);margin:0;padding:0}
+.mode-choice:has(:checked){border-color:var(--primary);background:color-mix(in srgb,var(--tint) 45%,var(--surface))}
+#plate-preview code,#custom-code{display:block;overflow-wrap:anywhere;margin-top:4px;color:var(--primary);font-size:14px}
+#custom-code.negative{color:var(--danger)}
+#view form.preferences>.form-actions{margin:0;padding:10px 0;background:var(--canvas);position:sticky;bottom:0;z-index:2}
+.records-title{margin:18px 0 12px}
+@media(max-width:959px){#view form.preferences>.form-actions{bottom:calc(78px + env(safe-area-inset-bottom))}.preferences .form-actions .btn{width:100%}}
+
+@media(min-width:1150px){
+  .plate-config fieldset {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .plate-config fieldset legend {grid-column:1/-1}
+  .mode-choice {align-items:flex-start}
+}
