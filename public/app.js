@@ -222,7 +222,7 @@ function renderDashboard() {
 function renderOrders() {
   setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
     <div class="filters"><input type="search" aria-label="Search orders" placeholder="Search name, ID, phone, plate, S/N or invoice" value="${esc(state.search)}" oninput="state.search=this.value;filterOrders()">
-    ${quickInvoiceButton()}</div><div class="order-layout">${filterPanel()}<section><p id="match-count"></p><div class="order-list" id="orders"></div></section></div>`);
+    ${quickInvoiceButton()}</div><div class="order-layout orders-page">${filterPanel()}<section><p id="match-count"></p><div class="order-list" id="orders"></div></section></div>`);
   filterOrders();
 }
 function filterOrders() {
@@ -297,9 +297,14 @@ function renderProfile() {
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
-          ${billBreakdown(o)}
+          <div class="payment-progress">
           <progress max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Payment progress"></progress>
           <div class="row"><small class="positive">${money(t.totalPaid)} paid (${percent}%)</small><small>${count} payment${count===1?'':'s'}</small></div>
+          </div>
+          ${o.legacy?'':`<details class="gst-details">
+            <summary><span>GST breakdown</span><span>${money(o.cgstAmount+o.sgstAmount)} ${icon('expand_more')}</span></summary>
+            ${billBreakdown(o)}
+          </details>`}
           <div class="lines">${breakdown.map(([label,val])=>`<div class="row ${label==='Total Advance'?'emphasis':''}"><span>${label}</span><span>${money(val)}</span></div>`).join('')}</div>
         </section>
       </div>

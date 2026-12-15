@@ -339,8 +339,8 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 .tick input[type=checkbox] {accent-color:var(--primary);width:18px;height:18px;flex:none;margin:0}
 .tick small {display:block;color:var(--muted);font-weight:400}
 .config p,.import p {color:var(--muted)}
-@media(min-width:950px){.order-layout {grid-template-columns:220px minmax(0,1fr);gap:20px}}
-@media(min-width:950px) and (max-width:1220px){.order-layout .order-list {grid-template-columns:1fr}}
+@media(min-width:950px){.order-layout:not(.orders-page) {grid-template-columns:220px minmax(0,1fr);gap:20px}}
+
 @media(max-width:520px){.choices{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 6px}.tick small{font-size:10px}.tick{font-size:12px}.config .row{flex-wrap:wrap}}
 
 .place-box {background:var(--soft);padding:12px;border:1px solid var(--line);border-radius:12px;gap:10px}
@@ -384,4 +384,47 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
   .plate-config fieldset {grid-template-columns:repeat(3,minmax(0,1fr))}
   .plate-config fieldset legend {grid-column:1/-1}
   .mode-choice {align-items:flex-start}
+}
+
+/* Customer profile */
+.breakdown {container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);gap:18px;padding:clamp(16px,2vw,24px)}
+.breakdown .pair {grid-template-columns:1.1fr 1fr;gap:16px;align-items:end}
+.breakdown .pair strong {font-size:clamp(16px,5.1cqi,21px);margin-top:6px;line-height:clamp(24px,7.6cqi,33px)}
+.breakdown .pair .negative {font-size:clamp(17px,5.9cqi,26px)}
+.breakdown .pair small {font-size:13px}
+.payment-progress progress {margin:0 0 9px}
+.payment-progress .row {flex-wrap:wrap}
+.gst-details {border-radius:12px;background:var(--soft);border:1px solid var(--line)}
+.gst-details summary {display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;padding:12px 14px;font-weight:600}
+.gst-details summary::-webkit-details-marker {display:none}
+.gst-details summary span:last-child {display:flex;align-items:center;gap:8px;color:var(--primary)}
+.gst-details[open] i {transform:rotate(180deg)}
+.gst-details .bill-tax {border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;padding:14px;gap:10px}
+.gst-details .bill-tax strong {margin:0;line-height:20px}
+.breakdown .lines {margin:0;padding:0;border:none}
+.breakdown .lines .row {padding-block:11px}
+.breakdown .lines .row:first-child {padding-top:0}
+.breakdown .lines .row:last-child {padding-bottom:0}
+@container (max-width:285px){
+  .breakdown .pair {grid-template-columns:1fr;gap:10px}
+  .breakdown .pair>div:last-child {display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .breakdown .pair>div:last-child strong {margin:0}
+}
+/* Order filters span the results area. Custom dates occupy a separate row. */
+.orders-page {container-type:inline-size;gap:18px}
+.orders-page .criteria {position:relative}
+.orders-page .criteria summary {width:fit-content}
+.orders-page #criteria {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.orders-page #criteria>.link {position:absolute;right:16px;top:10px;font-size:13px}
+.orders-page #criteria select {margin-top:6px;padding-inline:8px;font-size:13px}
+.orders-page #custom-range,.orders-page #range-note {order:1;grid-column:1/-1;margin:0}
+.orders-page #custom-range {grid-template-columns:repeat(2,minmax(0,1fr));max-width:400px;gap:12px}
+@container (min-width:540px){
+  .orders-page #criteria {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (min-width:980px){
+  .orders-page #criteria {grid-template-columns:1.12fr 1.04fr .87fr .87fr 1.1fr 1fr}
+}
+@container (max-width:730px){
+  .orders-page .order-list {grid-template-columns:1fr}
 }
