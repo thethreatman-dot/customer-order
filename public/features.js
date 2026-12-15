@@ -331,7 +331,7 @@ async function importCsv(event){
 
 function replaceAsset(key){
   const file=$(key),note=$('status-'+key);
-  const pdf=key==='TemplatePDF';
+  const pdf=key!=='LogoPNG';
   setModal(header(pdf?'Replace invoice template':'Replace logo')+`<div class="modal-body stack">
     <button class="btn btn-secondary" id="asset-default">Set to default</button>
     <small>${pdf?'Use the built-in invoice layout.':'Remove the uploaded logo. Logos printed in the PDF stay in place.'}</small>
@@ -354,30 +354,31 @@ function assetSelected(file){
   delete file.dataset.reset;
   $('status-'+file.id).textContent=file.files[0].name+' · save to apply';
 }
-function settingsExtras(s,fields,cfg){
+function settingsExtras(s,fields,cfg,normal=false){
+  const current=key=>s[key]||(key==='NormalTemplatePDF'?s.NormalDefaultPDF:'');
   const asset=(key,title,accept)=>`<div class="stack inset asset-choice">
     <b>${title}</b>
     <input type="file" id="${key}" accept="${accept}" hidden onchange="assetSelected(this)">
     <small id="status-${key}">${s[key]?'Custom file':'Default'}</small>
-    <div class="row">${s[key]?`<a class="link" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(s[key])}">View current file</a>`:''}
+    <div class="row">${current(key)?`<a class="link" target="_blank" rel="noopener" href="/api/file?id=${encodeURIComponent(current(key))}">View current file</a>`:''}
     <button type="button" class="btn btn-secondary btn-sm" onclick="replaceAsset('${key}')">Replace</button></div></div>`;
   return `
     <div class="stack full config">
-      <div class="row"><h3>Invoice template</h3><button type="button" class="link" onclick="samplePDF()">${icon('download')}Sample PDF</button></div>
-      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
-      <div class="form-grid">${asset('TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
+      <div class="row"><h3>${normal?"Normal bill template":"Invoice template"}</h3><button type="button" class="link" onclick="samplePDF(${normal})">${icon('download')}Sample PDF</button></div>
+      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. The invoice sequence, GST rates and bank details are shared.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
+      <div class="form-grid">${asset(normal?'NormalTemplatePDF':'TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${normal?'':asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
-      <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="fld-show" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>
+      <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>
     </div>
 `;
 }
 async function readAssets(){
   const assets={};
-  for(const key of ['TemplatePDF','LogoPNG']){
+  for(const key of ['TemplatePDF','NormalTemplatePDF','LogoPNG']){
     let file=$(key).files[0];
     if($(key).dataset.reset==='yes') assets[key]='';
     if(!file) continue;
-    const pdf=key==='TemplatePDF';
+    const pdf=key!=='LogoPNG';
     if(!pdf && file.size>150000)file=await shrinkImage(file,true);
     if(file.size>(pdf?2097152:150000)) throw new Error('File too large · '+file.name);
     if(pdf){
@@ -387,6 +388,10 @@ async function readAssets(){
       const allowed=[...Object.keys(state.data.settings.templateAliases||{}),'logo','businessName','businessAddress',...state.data.settings.invoiceFields.map(f=>f.key)];
       if(!fields.some(f=>f instanceof PDFLib.PDFTextField && allowed.includes(f.getName()) && f.getName()!=='logo'))
         throw new Error('Use a fillable PDF with named text fields. Download the sample for reference.');
+      if(key==='NormalTemplatePDF'){
+        const allowedNormal=new Set(['logo','businessName','businessAddress',...state.data.settings.normalFields.map(f=>f.key)]);
+        if(fields.some(f=>!allowedNormal.has(state.data.settings.templateAliases[f.getName()]||f.getName())))throw new Error('Upload a normal invoice template without UCC or serial fields.');
+      }
       const unknown=fields.filter(f=>!(f instanceof PDFLib.PDFTextField)||!allowed.includes(f.getName()));
       if(unknown.length)throw new Error('Unsupported PDF fields · '+unknown.map(f=>f.getName()).join(', '));
       if(doc.getPages().some(p=>p.getRotation().angle!==0)) throw new Error('Save the template without page rotation.');
@@ -403,7 +408,11 @@ async function readAssets(){
   }
   return assets;
 }
-async function samplePDF(){
+async function samplePDF(normal=false){
+  if(normal&&state.data.settings.raw.NormalDefaultPDF){
+    return download(await assetBytes(state.data.settings.raw.NormalDefaultPDF),'normal-invoice-template.pdf','application/pdf');
+  }
+  const sampleFields=normal?state.data.settings.normalFields:state.data.settings.invoiceFields;
   await loadScript('/vendor/pdf-lib.js');
   const doc=await PDFLib.PDFDocument.create(), page=doc.addPage(PDFLib.PageSizes.A4), form=doc.getForm();
   const green=PDFLib.rgb(.02,.38,.2);
@@ -412,8 +421,8 @@ async function samplePDF(){
   field('logo',36,735,75,72);
   field('businessName',124,771,296,28);
   field('businessAddress',124,737,296,26);
-  state.data.settings.invoiceFields.forEach(({key,label},i)=>{
-    const step=Math.min(40,589/state.data.settings.invoiceFields.length);
+  sampleFields.forEach(({key,label},i)=>{
+    const step=Math.min(40,589/sampleFields.length);
     const y=688-step*i;
     page.drawLine({start:{x:36,y:y+step-7},end:{x:560,y:y+step-7},color:green,thickness:.5});
     page.drawText(label,{x:40,y,size:10,color:green});

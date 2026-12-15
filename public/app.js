@@ -787,6 +787,20 @@ async function selectInvoiceCustomer(id){
   if(issued(state.selected.order))return toast('Already issued. Use View Invoice in the profile.');
   await openInvoiceModal(id);
 }
+function setBillType(form){
+  const subsidy=$('subsidy-toggle').checked;
+  const blocked=subsidy&&form.dataset.blocked==='true';
+  form.querySelector('.buyer-picker').hidden=!subsidy;
+  $('plate-warning').hidden=!blocked;
+  $('direct-fields').hidden=blocked;
+  form.querySelector('.form-actions .btn-primary').hidden=blocked;
+  for(const field of form.querySelectorAll('[name=serialNumber],[name=plateNumber],[name=voucher]')){
+    field.disabled=!subsidy;
+    field.closest('label').hidden=!subsidy;
+  }
+  $('bill-kind').textContent=subsidy?'Yes · Subsidy':'No · Normal';
+  $('bill-note').textContent=subsidy?'Select a booking or fill in the details below. You can add a new customer after issuing the bill.':'Saved only in Reports → Invoices. No customer profile or booking will be created.';
+}
 async function openQuickInvoiceModal(){
   const request=++version;
   const data=await run('getBootstrap');
@@ -794,13 +808,12 @@ async function openQuickInvoiceModal(){
   state.data=data;
   const s=data.settings;
   const blocked=s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
-  const picker=`<details class="card buyer-picker" ${blocked?'open':''}>
+  const picker=`<details class="card buyer-picker">
     <summary>${icon('list_alt')}Select from existing ${icon('expand_more')}</summary>
     <input id="buyer-query" aria-label="Search existing customers" type="search" placeholder="Name, ID, village, reference, S/N, mobile…" oninput="searchInvoiceCustomers()">
     <div id="buyer-options"></div>
   </details>`;
-  const body=blocked?'<div class="card">No plates available for new invoices. Add numbers or change mode in Settings.</div>':`
-    <p>For a booking made before this app, enter the bill details below. You can add the customer after issuing the invoice.</p>
+  const body=`<div id="direct-fields" class="stack">
     <div class="invoice-columns">
     ${group('Bill to',`
       ${input('Full name *','customerName','','required autocomplete="off"')}
@@ -818,23 +831,29 @@ async function openQuickInvoiceModal(){
       <div class="tax-preview"></div>
       <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>Confirm voucher applied</label>
     `)}
-    </div>`;
-  setModal(header('Issue Invoice')+`<form id="standalone">
-    <div class="modal-body stack">${picker}${body}</div>
-    ${blocked?'':actions('Issue Invoice')}
+    </div></div>`;
+  setModal(header('Issue Invoice')+`<form id="standalone" data-blocked="${blocked}">
+    <div class="modal-body stack">
+      <label class="card row bill-switch"><span>Subsidy bill?<small id="bill-kind"></small></span>
+        <input type="checkbox" role="switch" aria-label="Subsidy bill?" id="subsidy-toggle" checked onchange="setBillType(this.form)">
+      </label>
+      <p id="bill-note" aria-live="polite"></p>${picker}
+      <div class="card" hidden id="plate-warning">No plates available for subsidy bills. Add numbers or change mode in Settings.</div>${body}
+    </div>
+    ${actions('Issue Invoice')}
   </form>`,'wide');
   searchInvoiceCustomers();
   $('buyer-query').onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
-  if(blocked)return;
   const form=$('standalone');
+  setBillType(form);
   form.elements.invoiceNumber.readOnly=true;
   previewGST(form);
   setupBooking(form);
   form.onsubmit=async e=>{
     e.preventDefault();
     const p=Object.fromEntries(new FormData(form));
-    const result=await run('issueStandalone',{...p,cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
-    showSavedInvoice(result,true);
+    const result=await run('issueStandalone',{...p,billType:$('subsidy-toggle').checked?'subsidy':'normal',cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
+    showSavedInvoice(result,!result.normal);
     await refreshApp();
   };
 }
@@ -848,7 +867,7 @@ function showSavedInvoice(r,ask=false){
     <div class="pair"><button class="btn btn-secondary" id="skip-buyer">No, invoice only</button>
     <button class="btn btn-primary" id="link-buyer">Yes, add customer</button></div>
   </div>`:'';
-  setModal(header('Invoice #'+r.invoiceNumber,buyer?'Saved in Reports':'Saved in Docs')+`<div class="modal-body stack">
+  setModal(header('Invoice #'+r.invoiceNumber,r.normal?'Normal bill · Saved in Reports':buyer?'Saved in Reports':'Saved in Docs')+`<div class="modal-body stack">
     ${ask?question:''}
     <iframe title="Invoice PDF" src="${url}" style="width:100%;height:${ask?'40':'60'}vh;border:none"></iframe></div>
     <footer class="form-actions invoice-actions">
@@ -949,9 +968,10 @@ function renderSettingsView() {
         <small>Rates apply to bookings without an invoice. Issued totals stay fixed. CSV totalBill is before GST.</small>
       </section>
       </div>`)}
-      ${settingsGroup('Invoice setup','Numbering, template, logo and fields',`
+      ${settingsGroup('Subsidy invoice setup','Shared numbering, template, logo and fields',`
       <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
         ${settingsExtras(s,fields,fcfg)}`)}
+      ${settingsGroup('Normal invoice setup','Separate template and fields · invoice only',settingsExtras(s,settings.normalFields,settings.normalConfig,true))}
       ${settingsGroup('Bank details','Account printed on the invoice',`
         <div class="form-grid">
           ${input('Account holder','AccountHolder',s.AccountHolder)}
@@ -989,6 +1009,7 @@ async function submitSettings(e) {
   p.RequiredCustomerFields=JSON.stringify([...e.target.querySelectorAll('.customer-required:checked')].map(box=>box.value));
   p.StrictDelivery=$('strict-date').checked?'Yes':'No';
   p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked}])));
+  p.NormalFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.normal-show')].map(b=>[b.dataset.k,{show:b.checked}])));
   await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');
 }
 
@@ -1025,7 +1046,7 @@ function renderRegistriesView() {
     const action=invoice||!x.CustomerId?'printInvoice':'openOrder';
     return `<button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
-      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId || "Invoice only")} · ${esc(x.CustomerName)}</small></span>
+      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId || (x.Source==="Normal bill"?"Normal bill":"Subsidy bill"))} · ${esc(x.CustomerName)}</small></span>
       ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
