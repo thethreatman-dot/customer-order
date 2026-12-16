@@ -119,7 +119,7 @@ function filterPanel(pay=false){
         opts('Voucher','voucher',['All vouchers','Yes','No'])+
         opts('Status','status',['All orders','Booked','Delivered'])+
         opts('Machine','machine',['All machines',...new Set(state.data.orders.map(o=>o.machine))])+
-        opts('Sort by','sort',['Default','Delivery date','Latest delivery','Highest balance','Lowest balance','Newest first'])}
+        opts('Sort by','sort',['Default','Delivery date','Latest delivery','Visit date','Latest visit','Highest balance','Lowest balance','Newest first'])}
       <button type="button" class="link" onclick="${pay?'state.paymentCriteria={};renderPaymentLogsView()':"state.search='';state.criteria={};renderOrders()"}">Clear all</button>
     </form></details>`;
 }
@@ -130,7 +130,10 @@ function dateTest(f){
   const error=custom&&(!start||!end)?'Choose both dates':start&&end&&start>end?'From must be on or before Through':'';
   $('range-note').textContent=error||[start,end].filter(Boolean).map(dateText).join(' – ');
   $('range-note').hidden=f.due==='Any date';
-  return d=>!error && (f.due==='Any date'||(d&&(!start||d>=start)&&(!end||d<=end)));
+  return d=>!error && (!d||f.due==='Any date'||((!start||d>=start)&&(!end||d<=end)));
+}
+function byDate(key,dir=1){
+  return (a,b)=>a[key]&&b[key]?dir*a[key].localeCompare(b[key]):Number(!a[key])-Number(!b[key]);
 }
 function applyFilters(items){
   const f=state.criteria=Object.fromEntries(new FormData($('criteria')));
@@ -144,16 +147,22 @@ function applyFilters(items){
     if(f.status!=='Delivered' && o.status==='Delivered' && /^(Next|Today)/.test(f.due)) return false;
     return dateMatches(o.expectedDeliveryDate);
   });
-  const sort={'Delivery date':(a,b)=>a.expectedDeliveryDate.localeCompare(b.expectedDeliveryDate),'Latest delivery':(a,b)=>b.expectedDeliveryDate.localeCompare(a.expectedDeliveryDate),'Highest balance':(a,b)=>b.balanceDue-a.balanceDue,'Lowest balance':(a,b)=>a.balanceDue-b.balanceDue,'Newest first':(a,b)=>b.createdAt.localeCompare(a.createdAt)};
+  const sort={'Delivery date':byDate('expectedDeliveryDate'),'Latest delivery':byDate('expectedDeliveryDate',-1),'Visit date':byDate('dateOfVisit'),'Latest visit':byDate('dateOfVisit',-1),'Highest balance':(a,b)=>b.balanceDue-a.balanceDue,'Lowest balance':(a,b)=>a.balanceDue-b.balanceDue,'Newest first':(a,b)=>b.createdAt.localeCompare(a.createdAt)};
   if(sort[f.sort]) matches.sort(sort[f.sort]);
+  if(f.due!=='Any date'&&!['Visit date','Latest visit'].includes(f.sort)){
+    matches.sort((a,b)=>Number(!a.expectedDeliveryDate)-Number(!b.expectedDeliveryDate));
+  }
   items.splice(0,items.length,...matches);
   $('match-count').textContent=items.length+' of '+state.data.orders.length+' orders';
+  const undated=matches.filter(o=>!o.expectedDeliveryDate).length;
+  if(f.due!=='Any date'&&undated)$('match-count').textContent=(matches.length-undated)+' matching · '+undated+' without a delivery date shown last';
 }
 function filterPayments(){
   const f=state.paymentCriteria=Object.fromEntries(new FormData($('criteria')));
   const dateMatches=dateTest(f);
   const logs=state.payLogs.filter(p=>dateMatches(p.PaymentDate)&&(f.mode==='All modes'||p.lines.some(l=>l.Mode===f.mode)));
-  logs.sort({'Latest first':(a,b)=>b.PaymentDate.localeCompare(a.PaymentDate),'Oldest first':(a,b)=>a.PaymentDate.localeCompare(b.PaymentDate),'Highest amount':(a,b)=>b.TotalAmount-a.TotalAmount,'Lowest amount':(a,b)=>a.TotalAmount-b.TotalAmount}[f.sort]);
+  logs.sort({'Latest first':byDate('PaymentDate',-1),'Oldest first':byDate('PaymentDate'),'Highest amount':(a,b)=>b.TotalAmount-a.TotalAmount,'Lowest amount':(a,b)=>a.TotalAmount-b.TotalAmount}[f.sort]);
+  if(f.due!=='Any date')logs.sort((a,b)=>Number(!a.PaymentDate)-Number(!b.PaymentDate));
   $('payment-count').textContent=logs.length+' entries · '+money(logs.reduce((n,p)=>n+Number(p.TotalAmount),0));
   $('filtered-payments').innerHTML=paymentRows(logs)||'<div class="empty">No matching payments.</div>';
 }
@@ -172,120 +181,139 @@ async function loadDirectory(code){
   lastDirectory={code,data};
   return data;
 }
+let placeIndex,activePlaces;
+async function statePlaces(code,index){
+  if(activePlaces?.code===code)return activePlaces.promise;
+  const promise=buildPlaces(code,index);
+  activePlaces={code,promise};
+  try{return await promise;}catch(e){if(activePlaces?.promise===promise)activePlaces=null;throw e;}
+}
+async function buildPlaces(code,[states,prefix]){
+  const parts=[...new Set(Object.keys(prefix).filter(p=>prefix[p]===code).map(p=>p.slice(0,2)))];
+  const [data,...files]=await Promise.all([loadDirectory(code),...parts.map(p=>fetch('/pins/'+p+'.json').then(r=>r.json()).catch(()=>({})))]);
+  const rows=[],areas=new Map(),postal=new Map(),pairs=[];
+  for(const [d,area] of Object.entries(data))for(const t of Object.keys(area))pairs.push({d,t,dk:localityKey(d),tk:localityKey(t)});
+  function add(d,t,name,pin='',parent=false,alias=''){
+    const key=localityKey(name);
+    const id=d+'|'+t+'|'+key;
+    if(!areas.has(d))areas.set(d,new Set());
+    areas.get(d).add(t);
+    const codes=postal.get(id)||new Set();
+    if(codes.has(pin)||(!pin&&codes.size))return;
+    codes.add(pin);postal.set(id,codes);
+    rows.push({d,t,name,pin,parent,key,search:key+' '+localityKey(t)+' '+localityKey(d)+' '+localityKey(alias)});
+  }
+  for(const file of files)for(const [pin,offices] of Object.entries(file)){
+    if(prefix[pin.slice(0,3)]!==code)continue;
+    for(const [d,t,n] of offices){
+      const tk=localityKey(t),dk=localityKey(d);
+      const matches=pairs.filter(p=>p.tk===tk);
+      const pair=matches.find(p=>p.dk===dk)||(matches.length===1?matches[0]:pairs.find(p=>p.dk===dk&&p.tk===tk+dk));
+      add(pair?.d||d,pair?.t||t||'Other',n,pin,false,d);
+    }
+  }
+  for(const [d,area] of Object.entries(data))for(const [t,names] of Object.entries(area))for(const name of names){
+    const parent=name.split(' · ')[1];
+    const pins=parent&&postal.get(d+'|'+t+'|'+localityKey(parent));
+    if(pins?.size===1&&[...pins][0])add(d,t,name,[...pins][0],true);
+    else add(d,t,name);
+  }
+  return {areas,rows};
+}
 async function places(root,pin,address){
-  const [postal,index]=await Promise.all([
-    fetch('/pins/'+pin.slice(0,2)+'.json').then(r=>r.json()).then(data=>data[pin]||[]).catch(()=>[]),
-    fetch('/places/index.json').then(r=>r.json())
-  ]);
-  if(!root.isConnected)return;
-  const [states,prefix]=index;
-  root.innerHTML=`<div class="place-box stack">
-    <div class="row"><b>Village / Kampa</b><button type="button" class="link">Search whole state</button></div>
-    <label>State<select class="state"></select></label>
+  root.innerHTML=`<details class="place-box"><summary>Browse by district, taluka &amp; village</summary>
+    <div class="stack"><label>State<select class="state"></select></label>
     <div class="pair"><label>District<select class="district"></select></label>
     <label>Taluka<select class="taluka"></select></label></div>
-    <label>Search village or habitation<input type="search" placeholder="e.g. Kampa, Piplaj…" autocomplete="off"></label>
-    <small class="results"></small><div class="place-list"></div>
-    <small>Only “PIN match” entries are from the postal list. Check the PIN for other places. You can also type an address below.</small>
-  </div>`;
-  const [stateBox,district,taluka]=root.querySelectorAll('select');
-  const query=root.querySelector('input'),count=root.querySelector('.results'),list=root.querySelector('.place-list');
-  const initial=prefix[pin.slice(0,3)]||'24';
+    <label>Village / Kampa<select class="village"></select></label></div></details>`;
+  const [stateBox,district,taluka,village]=root.querySelectorAll('select');
+  const results=document.createElement('div');
+  results.className='place-list';
+  results.setAttribute('aria-live','polite');
+  address.closest('label').after(results);
+  address.autocomplete='off';
+  const [states,prefix]=await (placeIndex??=fetch('/places/index.json').then(r=>r.json()).catch(e=>{placeIndex=null;throw e;}));
+  if(!root.isConnected)return;
   for(const [id,name] of Object.entries(states).sort((a,b)=>a[1].localeCompare(b[1])))stateBox.add(new Option(name,id));
-  stateBox.value=initial;
+  let rows=[],areas=new Map(),subset=[],timer,request=0;
   function options(box,values,all){
-    box.replaceChildren(new Option(all+' ('+values.length+')',''));
-    values.sort().forEach(v=>box.add(new Option(v,v)));
+    box.replaceChildren(new Option(all,''));
+    [...values].sort().forEach(v=>box.add(new Option(v,v)));
+    box.disabled=!values.size;
   }
-  let data={},rows=[],suggested=[];
-  function refreshResults(){
-    const q=localityKey(query.value);
-    const matches=rows.filter(r=>!q||r.key.includes(q));
-    count.textContent=matches.length+' places · select to add to address';
-    list.replaceChildren();
-    let offset=0;
-    function more(){
-      for(const r of matches.slice(offset,offset+30)){
-        const b=document.createElement('button');
-        b.type='button';
-        b.innerHTML=`<span>${esc(r.name)}<small>${esc(r.t+' · '+r.d)}</small></span>${r.pin?'<small class="positive">PIN match</small>':''}`;
-        b.onclick=()=>{
-          const location=[...new Set([...r.name.split(' · '),r.t,r.d])].join(', ');
-          const old=address.value.trim();
-          const base=address.dataset.auto && old.endsWith(address.dataset.auto)?old.slice(0,-address.dataset.auto.length).replace(/,\s*$/,''):old;
-          if(!base.includes(location)){
-            address.value=[base,location].filter(Boolean).join(', ');
-            address.dataset.auto=location;
-          }
-          address.focus();
-        };
-        list.append(b);
-      }
-      offset+=30;
-      if(matches.length>offset){
-        const button=document.createElement('button');
-        button.type='button';button.textContent='Show more';button.className='link';
-        button.onclick=()=>{button.remove();more();};list.append(button);
-      }
+  function select(r){
+    if(!r)return;
+    clearTimeout(timer);
+    address.value=[...new Set([...r.name.split(' · '),r.t,r.d])].join(', ');
+    if(r.pin)pin.value=r.pin;
+    else if(pin.value===pin.dataset.auto)pin.value='';
+    pin.dataset.auto=r.pin;
+    results.replaceChildren();
+    if(!r.pin||r.parent){
+      const info=document.createElement('small');
+      info.textContent=r.parent?'PIN from parent village. Please verify.':'PIN unavailable for this place. Enter or verify it manually.';
+      results.append(info);
     }
-    more();
   }
-  function collect(){
-    rows=[];
-    const seen=new Set();
-    function add(d,t,name,pin=false){
-      const key=localityKey(name);
-      const id=d+'|'+t+'|'+key;
-      if(!seen.has(id)){
-        seen.add(id);
-        rows.push({d,t,name,key,pin});
-      }
-    }
-    const allowed=(d,t)=>(!district.value||district.value===d)&&(!taluka.value||taluka.value===t);
-    for(const [d,t,name] of suggested)if(allowed(d,t))add(d,t,name,true);
-    for(const [d,area] of Object.entries(data))for(const [t,names] of Object.entries(area)){
-      if(allowed(d,t))for(const name of names)add(d,t,name);
-    }
-    refreshResults();
+  function villages(){
+    const hasPin=/^\d{6}$/.test(pin.value);
+    const local=hasPin?rows.filter(r=>r.pin===pin.value):[];
+    subset=taluka.value?rows.filter(r=>r.d===district.value&&r.t===taluka.value):local.filter(r=>!district.value||district.value===r.d);
+    subset.sort((a,b)=>a.name.localeCompare(b.name));
+    village.replaceChildren(new Option(subset.length?'Choose a village ('+subset.length+')':'Choose a taluka first',''));
+    subset.forEach((r,i)=>village.add(new Option(r.name+(r.pin?' · '+r.pin:''),String(i))));
+    village.disabled=!subset.length;
   }
-  function chooseDistrict(auto=false){
-    const names=district.value?Object.keys(data[district.value]):[];
-    options(taluka,names,'All');
-    taluka.disabled=!names.length;
-    const local=[...new Set(suggested.filter(r=>r[0]===district.value).map(r=>r[1]))];
-    if(auto&&local.length===1&&names.includes(local[0]))taluka.value=local[0];
-    collect();
+  function districts(){
+    options(taluka,areas.get(district.value)||new Set(),'All talukas');
+    villages();
+  }
+  function search(){
+    results.replaceChildren();
+    const q=address.value.trim().toLowerCase();
+    const terms=q.split(/[\s,]+/).filter(Boolean).map(localityKey);
+    if(q.length<2||!terms.length)return;
+    const available=rows.filter(r=>(!district.value||district.value===r.d)&&(!taluka.value||taluka.value===r.t));
+    const matches=available.filter(r=>terms.every(w=>r.search.includes(w)));
+    const score=r=>(r.key===terms[0]?12:r.key.startsWith(terms[0])?8:r.key.includes(terms[0])?4:0)+(r.pin?1:0)+(r.pin&&r.pin===pin.value?2:0);
+    matches.sort((a,b)=>score(b)-score(a)||a.name.localeCompare(b.name));
+    for(const r of matches.slice(0,25)){
+      const b=document.createElement('button');
+      b.type='button';
+      b.innerHTML=`<span>${esc(r.name)}<small>${esc(r.t+' · '+r.d)}</small></span><small class="positive">${esc(r.pin||'Manual PIN')}${r.parent?' *':''}</small>`;
+      b.onclick=()=>select(r);
+      results.append(b);
+    }
   }
   async function changeState(){
-    const code=stateBox.value;
-    count.textContent='Loading places…';list.replaceChildren();
-    district.disabled=taluka.disabled=true;
-    suggested=code===initial?postal:[];
-    let loaded;
-    try{loaded=await loadDirectory(code);}catch{loaded={};}
-    if(!root.isConnected||stateBox.value!==code)return;
-    data=loaded;
-    const districts=Object.keys(data);
-    const pairs=districts.flatMap(d=>Object.keys(data[d]).map(t=>[d,t]));
-    suggested=suggested.map(([d,t,n])=>{
-      const exact=pairs.filter(p=>localityKey(p[1])===localityKey(t));
-      const near=exact.find(p=>localityKey(p[0])===localityKey(d))||
-        (exact.length===1?exact[0]:pairs.find(p=>localityKey(p[0])===localityKey(d)&&localityKey(p[1])===localityKey(t+d)));
-      return [...(near||[d,t]),n];
-    });
-    options(district,districts,'All');
-    district.disabled=false;
-    const local=[...new Set(suggested.map(r=>r[0]))];
-    if(local.length===1&&districts.includes(local[0]))district.value=local[0];
-    chooseDistrict(true);
-    if(!districts.length)count.textContent='Village directory unavailable. Try again or enter manually.';
+    const id=++request;
+    rows=[];areas=new Map();
+    options(district,new Set(),'Loading…');districts();results.replaceChildren();
+    const data=await statePlaces(stateBox.value,[states,prefix]);
+    if(id!==request||!root.isConnected)return;
+    ({rows,areas}=data);
+    options(district,new Set(areas.keys()),'All districts');districts();
+    if(document.activeElement===address)search();
   }
-  stateBox.onchange=changeState;
-  district.onchange=()=>chooseDistrict();
-  taluka.onchange=collect;
-  query.oninput=refreshResults;
-  query.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
-  root.querySelector('.link').onclick=()=>{district.value='';chooseDistrict();query.focus();};
+  function unavailable(){results.textContent='Directory unavailable. Enter your address manually.';}
+  stateBox.onchange=()=>changeState().catch(unavailable);
+  district.onchange=()=>{districts();search();};
+  taluka.onchange=()=>{villages();search();};
+  village.onchange=()=>{if(village.value!=='')select(subset[+village.value]);};
+  address.oninput=()=>{
+    clearTimeout(timer);
+    if(pin.dataset.auto&&pin.value===pin.dataset.auto&&!address.value.trim()){
+      pin.value='';pin.dataset.auto='';villages();
+    }
+    timer=setTimeout(search,140);
+  };
+  address.onkeydown=e=>{if(e.key==='Escape'&&results.children.length){e.preventDefault();results.replaceChildren();}};
+  pin.oninput=()=>{
+    const code=pin.value.length===6&&prefix[pin.value.slice(0,3)];
+    if(code&&code!==stateBox.value){stateBox.value=code;changeState().catch(unavailable);}
+    else villages();
+  };
+  stateBox.value=prefix[pin.value.slice(0,3)]||'24';
   await changeState();
 }
 function setupBooking(form){
@@ -295,22 +323,13 @@ function setupBooking(form){
     dateOfVisit.oninput();
   }
   const root=$('locations');
-  pinCode.oninput=async()=>{
-    const pin=pinCode.value.trim();
-    root.replaceChildren();
-    if(!/^\d{6}$/.test(pin))return;
-    const container=document.createElement('div');
-    root.append(container);
-    container.textContent='Finding villages…';
-    try{await places(container,pin,address);}catch{container.textContent='Enter address manually or retry the PIN.';}
-  };
-  pinCode.oninput();
+  places(root,pinCode,address).catch(()=>{root.textContent='Directory unavailable. Enter address and PIN manually.';});
 }
 
 const columns=['customerName','mobile','pinCode','address','machine','dateOfVisit','expectedDeliveryDate','voucher','reference','remarks','totalBill'];
 function csvSection(){
   return `<details class="card import"><summary>Import orders from CSV</summary><div class="stack">
-    <p>One new customer per row · 1–100 bookings · dates in YYYY-MM-DD. The first seven columns are required. Leave the bill blank for the default amount.</p>
+    <p>One new customer per row · 1–100 bookings · dates in YYYY-MM-DD. The first five columns are required. Dates and reference follow Customer details settings. Leave the bill blank for the default amount.</p>
     <button class="link" onclick="download(columns.join(',')+'\\r\\n','orders.csv','text/csv')">${icon('download')}CSV template</button>
     <form class="stack" onsubmit="return importCsv(event)"><input type="file" accept=".csv,text/csv" required>
     <button class="btn btn-primary">Import orders</button></form></div></details>`;
@@ -323,7 +342,7 @@ async function importCsv(event){
   const result=Papa.parse(await file.text(),{header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim()});
   if(result.errors.length) throw new Error(result.errors[0].message);
   const fields=result.meta.fields;
-  if(fields.some(k=>!columns.includes(k)) || columns.slice(0,7).some(k=>!fields.includes(k))) throw new Error('Use the CSV template headings.');
+  if(fields.some(k=>!columns.includes(k)) || columns.slice(0,5).some(k=>!fields.includes(k))) throw new Error('Use the CSV template headings.');
   const count=await run('importOrders',result.data);
   await refreshApp();
   toast(count+' orders imported');
@@ -365,7 +384,7 @@ function settingsExtras(s,fields,cfg,normal=false){
   return `
     <div class="stack full config">
       <div class="row"><h3>${normal?"Normal bill template":"Invoice template"}</h3><button type="button" class="link" onclick="samplePDF(${normal})">${icon('download')}Sample PDF</button></div>
-      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Multiple items print on additional itemised pages with individual tax rates.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
+      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Select Different taxes? on a normal invoice to start each GST group on a fresh page.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
       <div class="form-grid">${asset(normal?'NormalTemplatePDF':'TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${normal?'':asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
       <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>

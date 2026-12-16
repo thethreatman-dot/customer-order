@@ -179,6 +179,7 @@ document.addEventListener('keydown',e=>{
 });
 function orderCard(o, open=false) {
   const delivered = o.status === 'Delivered', id = esc(o.orderId);
+  const missing=['dateOfVisit','mobile','address'].filter(k=>!o[k]?.trim()).map(k=>customerFields[k]);
   const date = esc(dateText(delivered ? o.deliveryDate : o.expectedDeliveryDate));
   return `<article class="card customer-row">
     ${menu(o)}
@@ -187,6 +188,7 @@ function orderCard(o, open=false) {
         <span class="row"><code class="chip">${esc(o.customerId)}</code>${editedBadge(o.edited)}${badge(o)}${icon('expand_more')}</span>
         <strong class="name" title="${esc(o.customerName)}">${esc(o.customerName)}</strong>
         <span class="machine">${esc(o.machine)}</span>
+        ${missing.length?`<span class="incomplete" title="Missing ${missing.join(', ')}">Incomplete</span>`:''}
         <span class="row compact"><span>${icon('event')} ${date}</span><b class="${o.balanceDue>0?'negative':'positive'}">Due: ${amount(o.balanceDue)}</b></span>
       </summary>
       <div class="expanded">
@@ -238,7 +240,7 @@ function filterOrders() {
   const numberQuery=/^\d{1,6}$/.test(q)?String(Number(q)):'';
   const ucc=q.split('/').map((x,i)=>i?String(Number(x)):x).join('/');
   const items=state.data.orders.filter(o=>(o.plateNumber && ((numberQuery&&String(Number(o.plateNumber.split('/').pop()))===numberQuery)||
-    (q.includes('/')&&o.plateNumber.toLowerCase().split('/').map((x,i)=>i?String(Number(x)):x).join('/')===ucc)))||[o.customerName,o.customerId,o.mobile,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
+    (q.includes('/')&&o.plateNumber.toLowerCase().split('/').map((x,i)=>i?String(Number(x)):x).join('/')===ucc)))||[o.customerName,o.customerId,o.mobile,o.address,o.pinCode,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
   applyFilters(items);
   $('orders').innerHTML = items.map(o=>orderCard(o)).join('') || '<div class="empty">No matching orders.</div>';
 }
@@ -356,7 +358,7 @@ function profilePanel(d,tel) {
 
 function startNewBooking() {
   if (!state.data) return;
-  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: today(), voucher: 'No', totalBill: state.data.settings.defaultTotalBill ?? 149000 };
+  state.bookingDraft = { step: 1, customerId: state.data.nextCustomerId || 'C26001', machine: state.data.settings.machines[0] || '', dateOfVisit: state.data.settings.requiredCustomerFields.includes('dateOfVisit')?today():'', voucher: 'No', totalBill: state.data.settings.defaultTotalBill ?? 149000 };
   renderBookingView();
 }
 
@@ -390,7 +392,7 @@ function renderBookingView() {
   const schedule=group('Machine &amp; Schedule',`
     <label>Machine *<select name="machine" required>${machines.map(m=>`<option ${m===d.machine?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
     ${input('Customer ID *<small class="hint">Auto-assigned</small>','customerId',d.customerId,'readonly')}
-    <div class="pair">${input('Date of Visit *','dateOfVisit',d.dateOfVisit,'required','date')}${input('Expected Delivery *','expectedDeliveryDate',d.expectedDeliveryDate,'required','date')}</div>`,'* Required');
+    <div class="pair">${bookingDates(d)}</div>`,'* Required');
   const customer=customerDetails(d,settings.requiredCustomerFields);
   const voucher=group('Voucher &amp; Remarks',`
     <div><label>Voucher Applied *</label><div class="pair voucher">${['No','Yes'].map(v=>`<label><input type="radio" name="voucher" value="${v}" ${v===d.voucher?'checked':''}><span>${v}</span></label>`).join('')}</div></div>
@@ -526,7 +528,13 @@ function openPayment(p) {
   };
 }
 
-const customerFields={customerName:'Full Name',mobile:'Mobile No.',pinCode:'Pin Code',address:'Address',reference:'Reference'};
+const customerFields={customerName:'Full Name',mobile:'Mobile No.',pinCode:'Pin Code',address:'Address',reference:'Reference',dateOfVisit:'Date of Visit',expectedDeliveryDate:'Expected Delivery'};
+function bookingDates(d={}){
+  return ['dateOfVisit','expectedDeliveryDate'].map(k=>{
+    const required=state.data.settings.requiredCustomerFields.includes(k);
+    return input(customerFields[k]+(required?' *':''),k,d[k]||'',required?'required':'','date');
+  }).join('');
+}
 function customerDetails(d,required){
   function control(key,placeholder,type='text'){
     const must=required.includes(key);
@@ -546,7 +554,7 @@ function customerOptions(settings){
   return `<p>Choose which customer details must be filled in when booking or editing. Other fields stay optional.</p>
     <div class="choices">${Object.entries(customerFields).map(([key,label])=>`<label class="tick">
       <input type="checkbox" class="customer-required" value="${key}" ${settings.requiredCustomerFields.includes(key)?'checked':''}>${label}</label>`).join('')}</div>
-    <label class="tick"><input id="strict-date" type="checkbox" role="switch" ${settings.raw.StrictDelivery==='Yes'?'checked':''}>Require expected delivery after visit day</label>`;
+    <label class="tick"><input id="strict-date" type="checkbox" role="switch" ${settings.raw.StrictDelivery==='Yes'?'checked':''}>Require expected delivery after visit day when both dates are filled</label>`;
 }
 function plateSettings(settings){
   const p=settings.plateOptions;
@@ -856,6 +864,21 @@ function readItems(){
   return [...$('line-items').children].map(row=>Object.fromEntries(lineKeys.map(k=>[k,row.querySelector('[name=item_'+k+']').value])));
 }
 function lineTotals(){
+  const separate=$('different-taxes').checked;
+  for(const k of ['cgst','sgst']){
+    const inputs=$('line-items').querySelectorAll('[name=item_'+k+']');
+    inputs.forEach((el,i)=>{
+      const shared=!separate&&i>0;
+      el.closest('label').hidden=el.disabled=shared;
+      if(shared){
+        el.dataset.individual??=el.value;
+        el.value=inputs[0].value;
+      }else if(separate&&el.dataset.individual!==undefined){
+        el.value=el.dataset.individual;
+        delete el.dataset.individual;
+      }
+    });
+  }
   const items=readItems();
   [...$('line-items').children].forEach((row,i)=>{
     row.querySelector('h3').textContent='Item '+(i+1);
@@ -863,7 +886,7 @@ function lineTotals(){
     const note=row.querySelector('small');
     try{
       const t=normalBill([items[i]]);
-      note.textContent=`CGST ${money(t.cgstAmount)} · SGST ${money(t.sgstAmount)} · Total ${money(t.totalBill)}`;
+      note.textContent=`CGST ${t.cgst}% · ${money(t.cgstAmount)} / SGST ${t.sgst}% · ${money(t.sgstAmount)} · Total ${money(t.totalBill)}`;
     }catch{note.textContent='Complete item details';}
   });
   try{
@@ -898,6 +921,7 @@ function setBillType(form){
     form.elements.pinCode.dispatchEvent(new Event("input"));
     form.dataset.prefilled='yes';
   }
+  $('tax-choice').hidden=subsidy;
   $('normal-items').hidden=$('normal-items').disabled=subsidy;
   for(const key of ['machine','totalBill']){
     const el=form.elements[key];
@@ -955,7 +979,8 @@ async function openQuickInvoiceModal(){
       <label class="card row bill-switch"><span>Subsidy bill?<small id="bill-kind"></small></span>
         <input type="checkbox" role="switch" aria-label="Subsidy bill?" id="subsidy-toggle" checked onchange="setBillType(this.form)">
       </label>
-      <p id="bill-note" aria-live="polite"></p>${picker}
+      <label id="tax-choice" class="tick" hidden><input type="checkbox" id="different-taxes" onchange="lineTotals()">Different taxes?</label>
+      <p id="bill-note"  aria-live="polite"></p>${picker}
       <div class="card" hidden id="plate-warning">No plates available for subsidy bills. Add numbers or change mode in Settings.</div>${body}
     </div>
     ${actions('Issue Invoice')}
@@ -970,7 +995,7 @@ async function openQuickInvoiceModal(){
   form.onsubmit=async e=>{
     e.preventDefault();
     const p=Object.fromEntries(new FormData(form));
-    if(!$('subsidy-toggle').checked){p.items=readItems();normalBill(p.items);}
+    if(!$('subsidy-toggle').checked){p.groupTaxes=$('different-taxes').checked;p.items=readItems();normalBill(p.items);}
     const result=await run('issueStandalone',{...p,billType:$('subsidy-toggle').checked?'subsidy':'normal',cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
     showSavedInvoice(result,!result.normal);
     await refreshApp();
@@ -1006,8 +1031,7 @@ function addInvoiceCustomer(r){
       <div class="inset"><b>${esc(b.Name)}</b><p>${esc(b.Mobile)} · ${esc(b.Machine)}</p>
         <p>${esc(b.Address)} · ${esc(b.PinCode)}</p></div>
       <p>The invoice and plate will be linked to a new booking. Balance due starts at ${money(b.totalBill)}. Record earlier payments from the profile.</p>
-      <div class="pair">${input('Visit date *','dateOfVisit','','required','date')}
-        ${input('Expected delivery *','expectedDeliveryDate','','required','date')}</div>
+      <div class="pair">${bookingDates()}</div>
       ${input('Reference'+(required?' *':''),'reference','',required?'required':'')}
       ${noteBox('remarks','','Booking notes (optional)')}
     </div>${actions('Create Customer','closeModal()','Back')}

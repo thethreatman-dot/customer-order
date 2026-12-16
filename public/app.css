@@ -465,3 +465,11 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 #normal-items summary{cursor:pointer}
 #normal-items details[open] summary{margin-bottom:14px}
 #handover:disabled{opacity:.45;cursor:not-allowed}
+
+.incomplete{display:inline-block;padding:3px 9px;margin:6px 0 0;border-radius:12px;background:#ffedc0;color:#834000;font-size:12px;font-weight:700}
+.place-box summary{cursor:pointer;color:var(--primary);font-weight:600;font-size:13px}
+.place-box[open] summary{margin-bottom:12px}
+.place-list:empty{display:none}
+.place-list:not(:empty){border:1px solid var(--line);border-radius:10px;padding:4px 8px}
+.place-box label,.place-box select{min-width:0;max-width:100%}
+#tax-choice{color:var(--primary);font-weight:600}

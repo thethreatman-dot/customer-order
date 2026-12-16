@@ -17,3 +17,12 @@ test('invalid items cannot be issued',()=>{
     assert.throws(()=>normalBill([item,{...item,...bad}]));
   }
 });
+test('group non-adjacent items by the exact tax pair and preserve rounded amounts',()=>{
+  const {taxGroups}=require('../lib/grouped');
+  const b=normalBill([item,{...item,cgst:9,sgst:9},{...item,rate:150},{...item,cgst:5,sgst:0}]);
+  const groups=taxGroups(b.items);
+  assert.deepEqual(groups.map(g=>g.items.length),[2,1,1]);
+  assert.deepEqual(groups.map(g=>g.baseAmount),[500,200,200]);
+  assert.deepEqual(groups.map(g=>g.totalBill),[525,236,210]);
+  assert.equal(groups.reduce((sum,g)=>sum+g.totalBill,0),b.totalBill);
+});
