@@ -61,7 +61,11 @@ async function run(name, ...args) {
   const editing=name==='saveBooking'&&args[0].orderId;
   let actionPassword;
   if(name==='deleteCustomer')actionPassword=args.splice(1,1)[0];
-  else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Plate and serial numbers will be released. Payments and delivery details stay.');
+  else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Any plate and S/N will be released. '+(args[3]?'Payments and delivery details stay.':'The standalone buyer and bill details will also be removed.'));
+  else if(name==='changePlate'){
+    const p=args[0];
+    await confirmAction(name,false,p.action==='delete'?'Remove this plate and S/N? The invoice will stay.':'Replace the plate and S/N with the numbers shown?');
+  }
   else if(name==='unlockBooking')actionPassword=await confirmAction(name,true);
   else if(!/^(get|suggest)/.test(name))await confirmAction(name);
   const r=await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,args,actionPassword,confirmed:true,editGrant:editing?state.editGrant:undefined})});
@@ -212,7 +216,9 @@ function newButton() {
 }
 function renderDashboard() {
   const {summary:d,orders,suggestions:s} = state.data;
-  const upcoming = orders.filter(o=>o.status!=='Delivered').slice(0,6);
+  const filter=state.dashboardInvoice||'upcoming';
+  const withBill=voucherOrders(orders,true),withoutBill=voucherOrders(orders,false);
+  const upcoming=filter==='issued'?withBill:filter==='unissued'?withoutBill:orders.filter(o=>o.status!=='Delivered').slice(0,6);
   setContent(`<header class="dashboard-head">
     <div class="page-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div>${newButton()}</div>
     ${backupButton()}
@@ -226,8 +232,14 @@ function renderDashboard() {
       </section>
       <section class="counts">${['Bookings','Pending','Delivered'].map((label,i)=>`<div class="card"><strong>${[d.totalOrders,d.pending,d.delivered][i]}</strong><small>${label}</small></div>`).join('')}</section>
     </div>
-    <div class="row section-title"><h2>Upcoming Deliveries</h2><button class="link" onclick="state.search='';showView('orders')">All Orders ${icon('chevron_right')}</button></div>
-    <div class="order-list">${upcoming.map((o,i)=>orderCard(o,i===0)).join('') || '<div class="empty">No pending bookings.</div>'}</div>`);
+    <label class="report-select">Invoice status
+      <select onchange="state.dashboardInvoice=this.value;renderDashboard()">
+      <option value="upcoming">Upcoming deliveries</option>
+      <option value="issued" ${filter==='issued'?'selected':''}>Voucher Yes · Invoice issued (${withBill.length})</option>
+      <option value="unissued" ${filter==='unissued'?'selected':''}>Voucher Yes · Not issued (${withoutBill.length})</option>
+      </select></label>
+    <div class="row section-title"><h2>${filter==='upcoming'?'Upcoming Deliveries':filter==='issued'?'Invoice issued':'Invoice not issued'}</h2><button class="link" onclick="state.search='';showView('orders')">All Orders ${icon('chevron_right')}</button></div>
+    <div class="order-list">${upcoming.map((o,i)=>orderCard(o,i===0)).join('') || '<div class="empty">No matching bookings.</div>'}</div>`);
 }
 function renderOrders() {
   setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
@@ -348,7 +360,7 @@ function profilePanel(d,tel) {
     ['confirmation_number','Voucher Applied',o.voucher],
     ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
     ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:''],
-    ...(issued(o)?[['delete','Invoice actions','Remove and reissue',deleteInvoiceButton(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber})]]:[]),
+    ...(issued(o)?[['delete','Invoice actions','Remove and reissue',deleteInvoiceButton(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber,CustomerId:o.customerId})]]:[]),
     ['tag','Plate No.',o.plateNumber || 'Not Issued'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
     ['event','Date of Visit',dateText(o.dateOfVisit)],['person','Reference',c.Reference],
     ['notes','Remarks',o.remarks],['notes','Delivery Remarks',o.deliveryRemarks]
@@ -766,11 +778,11 @@ async function openDelivery(orderId) {
   };
 }
 function deleteInvoiceButton(x){
-  return `<button class="link negative" data-order="${esc(x.OrderId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">Delete invoice</button>`;
+  return `<button class="link negative" data-order="${esc(x.OrderId)}" data-customer="${esc(x.CustomerId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">Delete invoice</button>`;
 }
 async function removeInvoice(button){
-  const {order,id,number}=button.dataset;
-  await run('deleteInvoice',order,id,number);
+  const {order,id,number,customer}=button.dataset;
+  await run('deleteInvoice',order,id,number,customer);
   await refreshApp();
   toast('Invoice deleted. You can issue a replacement.');
 }
@@ -1157,7 +1169,7 @@ async function openInvoiceModal(orderId) {
       ${billBreakdown(o)}
       ${fieldOn('hsn')?`<small>HSN / SAC · ${esc(o.hsn)}</small>`:''}
       ${invoiceWarning(o)}${group('Invoice Details',numberFields(o,true),'* Required')}
-      <p>Once issued, the invoice number, plate and serial number are fixed.</p>
+      <p>Change a plate and its serial number later in Reports → Plate No.</p>
     </div>${actions(icon('receipt_long')+'Issue Invoice')}</form>`,'grouped');
   invoiceControls($('invoice-form'));
   $('invoice-form').onsubmit=async e=>{
@@ -1274,15 +1286,52 @@ function renderPaymentLogsView(){
       <div id="filtered-payments"></div></section></div>`);
   filterPayments();
 }
+function plateEditor(button,remove){
+  const old=state.registries.plateNumbers.find(x=>x.NumberId===button.dataset.numberId);
+  const inv=state.registries.invoices.find(x=>x.OrderId===old.OrderId);
+  const base=old.PlateNumber.slice(0,old.PlateNumber.lastIndexOf('/')+1);
+  const list=state.data.settings.plateOptions;
+  const available=list.mode==='list'?list.list.filter(n=>!list.taken.includes(n)):[];
+  setModal(header(remove?'Delete plate & S/N':'Change plate & S/N',old.CustomerName)+`
+    <form id="plate-edit"><div class="modal-body stack">
+      <div class="inset">${esc(old.PlateNumber)}<small>${inv?'Invoice '+esc(inv.InvoiceNumber):esc(old.CustomerId)}</small></div>
+      ${remove?'<p>Both numbers will be released. The invoice itself will remain.</p>':`
+        <label>New plate · last digits
+          ${list.mode==='list'?`<select name="digits" required><option value="">${available.length?'Select an available number':'No available numbers'}</option>${available.map(n=>`<option value="${n}">${displaySerial(n)}</option>`).join('')}</select>`:
+          '<input name="digits" required inputmode="numeric" pattern="[0-9]{1,6}" maxlength="6" placeholder="123">'}
+        </label>
+        <div class="inset" id="plate-preview" aria-live="polite"></div>`}
+      <small>Any linked invoice PDF will be regenerated with current settings. Its number, date and tax totals stay the same. Previously downloaded files will not change.</small>
+    </div>${actions(remove?'Delete plate & S/N':'Save changes','closeModal()','Cancel',remove)}</form>`);
+  const form=$('plate-edit'),field=form.elements.digits;
+  if(field){
+    field.oninput=()=>{
+      const n=Number(field.value);
+      const valid=/^[0-9]{1,6}$/.test(field.value)&&n>0;
+      const message=valid?'':'Enter a number from 1 to 999999.';
+      field.setCustomValidity(message);
+      $('plate-preview').textContent=valid?base+displaySerial(n)+' · S/N '+displaySerial(n):message;
+    };
+    field.oninput();
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    await run('changePlate',{numberId:old.NumberId,invoiceId:inv?.InvoiceId||'',customerId:old.CustomerId||'',action:remove?'delete':'change',digits:field?.value});
+    closeModal();
+    await refreshApp();
+    toast(remove?'Plate and S/N removed':'Plate and S/N updated');
+  };
+}
 function renderRegistriesView() {
   const r = state.registries;
   const exported = new Set(r.exportedPlateNumbers);
   const downloaded = x => exported.has(x.NumberId);
-  const pending = r.plateNumbers.filter(x => x.Status === 'Assigned' && !downloaded(x)).length;
+  const view=state.reportView||'All types',visible=reportView(r,view);
+  const pending = visible.plate.filter(x => x.Status === 'Assigned' && !downloaded(x)).length;
   const tabs = {
-    plate:['Plate No.', r.plateNumbers, 'PlateNumber'],
-    serial:['S/N', r.serialNumbers, 'SerialNumber'],
-    inv:['Invoices', r.invoices, 'InvoiceNumber']
+    plate:['Plate No.', visible.plate, 'PlateNumber'],
+    serial:['S/N', visible.serial, 'SerialNumber'],
+    inv:['Invoices', visible.inv, 'InvoiceNumber']
   };
   const [title,records,key] = tabs[state.regTab];
   const rows=records.map(x=>{
@@ -1290,20 +1339,27 @@ function renderRegistriesView() {
     const action=invoice||!x.CustomerId?'printInvoice':'openOrder';
     return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
-      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId || (x.Source==="Normal bill"?"Normal bill":"Subsidy bill"))} · ${esc(x.CustomerName)}</small></span>
+      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.type)}${x.CustomerId?' · '+esc(x.CustomerId):''} · ${esc(x.CustomerName)}</small></span>
       ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
-    </button>${invoice&&x.CustomerId?deleteInvoiceButton(x):''}</div>`;
+    </button>${invoice?deleteInvoiceButton(x):plate&&x.Status==='Assigned'?`<div class="plate-actions">
+      <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">Change</button>
+      <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">Delete</button></div>`:''}</div>`;
   }).join('');
   setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
+    <label class="report-select">View
+      <select onchange="state.reportView=this.value;renderRegistriesView()">
+        ${['All types','Sort by type',...visible.categories].map(v=>`<option ${view===v?'selected':''}>${v}</option>`).join('')}
+      </select></label>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
     <section class="card panel registry"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
     ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
     ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
 }
 async function downloadPlateBatch(button) {
-  const { plateNumbers, exportedPlateNumbers } = state.registries;
+  const {exportedPlateNumbers}=state.registries;
+  const plateNumbers=reportView(state.registries,state.reportView).plate;
   const exported = new Set(exportedPlateNumbers);
   const ids = plateNumbers.filter(x => x.Status === 'Assigned' && !exported.has(x.NumberId)).map(x => x.NumberId);
   if (!ids.length) return;
