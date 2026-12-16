@@ -423,7 +423,7 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
   .orders-page #criteria {grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @container (min-width:980px){
-  .orders-page #criteria {grid-template-columns:1.12fr 1.04fr .87fr .87fr 1.1fr 1fr}
+  .orders-page #criteria {grid-template-columns:1.12fr 1.04fr .9fr 1.06fr .82fr 1.1fr 1fr}
 }
 @container (max-width:730px){
   .orders-page .order-list {grid-template-columns:1fr}

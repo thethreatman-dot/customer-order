@@ -106,7 +106,7 @@ function filterPanel(pay=false){
   const saved=(pay?state.paymentCriteria:state.criteria)||{};
   const opts=(label,name,values)=>`<label>${label}<select name="${name}">${values.map(v=>`<option ${v===saved[name]?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
   const dates=['Any date','Today','This week','Next week','Next 7 days','Next 10 days','Next 15 days','Next 1 month','This month','Last 7 days','Last 15 days','Last 1 month','Custom range'];
-  return `<details class="card criteria" ${innerWidth>=950||saved.due&&saved.due!=='Any date'?'open':''}><summary>Filters &amp; sorting</summary>
+  return `<details class="card criteria" ${innerWidth>=950||saved.due&&saved.due!=='Any date'||saved.invoice&&saved.invoice!=='all'?'open':''}><summary>Filters &amp; sorting</summary>
     <form id="criteria" class="stack" onchange="${pay?'filterPayments':'filterOrders'}()" onsubmit="return false">
       ${opts(pay?'Payment date':'Expected delivery','due',pay?dates:[...dates,'Overdue'])}
       <div class="stack" id="custom-range" hidden>
@@ -117,6 +117,11 @@ function filterPanel(pay=false){
       ${pay?opts('Payment mode','mode',['All modes','Cash','UPI','Cheque'])+opts('Sort by','sort',['Latest first','Oldest first','Highest amount','Lowest amount']):
         opts('Balance due','balance',['Any balance','Above ₹50,000','Unpaid balance','Fully paid'])+
         opts('Voucher','voucher',['All vouchers','Yes','No'])+
+        `<label>Invoice status<select name="invoice">
+          <option value="all">All invoices</option>
+          <option value="issued" ${saved.invoice==='issued'?'selected':''}>Issued</option>
+          <option value="unissued" ${saved.invoice==='unissued'?'selected':''}>Not issued</option>
+        </select></label>`+
         opts('Status','status',['All orders','Booked','Delivered'])+
         opts('Machine','machine',['All machines',...new Set(state.data.orders.map(o=>o.machine))])+
         opts('Sort by','sort',['Default','Delivery date','Latest delivery','Visit date','Latest visit','Highest balance','Lowest balance','Newest first'])}
@@ -136,10 +141,14 @@ function byDate(key,dir=1){
   return (a,b)=>a[key]&&b[key]?dir*a[key].localeCompare(b[key]):Number(!a[key])-Number(!b[key]);
 }
 function applyFilters(items){
-  const f=state.criteria=Object.fromEntries(new FormData($('criteria')));
+  const form=$('criteria'),{invoice,voucher}=form.elements;
+  const previous=state.criteria?.invoice||'all';
+  if(previous!==invoice.value){
+    voucher.value=invoice.value==='all'?'All vouchers':'Yes';
+  }else if(voucher.value!=='Yes')invoice.value='all';
+  const f=state.criteria=Object.fromEntries(new FormData(form));
   const dateMatches=dateTest(f);
-  const matches=items.filter(o=>{
-    if(f.voucher!=='All vouchers'&&f.voucher!==o.voucher)return false;
+  const candidates=items.filter(o=>{
     if(f.status!=='All orders' && f.status!==o.status) return false;
     if(f.machine!=='All machines' && f.machine!==o.machine) return false;
     if(f.balance==='Above ₹50,000' && o.balanceDue<=50000 || f.balance==='Unpaid balance' && o.balanceDue<=0 || f.balance==='Fully paid' && o.balanceDue>0) return false;
@@ -147,6 +156,11 @@ function applyFilters(items){
     if(f.status!=='Delivered' && o.status==='Delivered' && /^(Next|Today)/.test(f.due)) return false;
     return dateMatches(o.expectedDeliveryDate);
   });
+  const issued=voucherOrders(candidates,true),unissued=voucherOrders(candidates,false);
+  invoice.options[1].textContent='Issued ('+issued.length+')';
+  invoice.options[2].textContent='Not issued ('+unissued.length+')';
+  const matches=f.invoice==='issued'?issued:f.invoice==='unissued'?unissued:
+    candidates.filter(o=>f.voucher==='All vouchers'||f.voucher===o.voucher);
   const sort={'Delivery date':byDate('expectedDeliveryDate'),'Latest delivery':byDate('expectedDeliveryDate',-1),'Visit date':byDate('dateOfVisit'),'Latest visit':byDate('dateOfVisit',-1),'Highest balance':(a,b)=>b.balanceDue-a.balanceDue,'Lowest balance':(a,b)=>a.balanceDue-b.balanceDue,'Newest first':(a,b)=>b.createdAt.localeCompare(a.createdAt)};
   if(sort[f.sort]) matches.sort(sort[f.sort]);
   if(f.due!=='Any date'&&!['Visit date','Latest visit'].includes(f.sort)){

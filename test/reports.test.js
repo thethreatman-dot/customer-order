@@ -15,7 +15,7 @@ test('registry filters follow the current customer link across all three tabs',(
     assert.equal(reportView(data,'Subsidy bill')[tab].length,0);
   }
 });
-test('dashboard invoice status includes all voucher Yes orders, even delivered and legacy invoices',()=>{
+test('Orders invoice status includes all voucher Yes orders, even delivered and legacy invoices',()=>{
   const rows=[{voucher:'No'},{voucher:'No',invoiceIssued:true},{voucher:'Yes',invoiceNumber:'475'},
     {voucher:'Yes',invoiceIssued:true,status:'Delivered'},...Array(9).fill({voucher:'Yes',status:'Delivered'})];
   assert.deepEqual(voucherOrders(rows,true),rows.slice(2,4));

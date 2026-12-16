@@ -64,7 +64,8 @@ async function run(name, ...args) {
   else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Any plate and S/N will be released. '+(args[3]?'Payments and delivery details stay.':'The standalone buyer and bill details will also be removed.'));
   else if(name==='changePlate'){
     const p=args[0];
-    await confirmAction(name,false,p.action==='delete'?'Remove this plate and S/N? The invoice will stay.':'Replace the plate and S/N with the numbers shown?');
+    if(p.action==='delete')actionPassword=args.pop();
+    else await confirmAction(name,false,'Replace the plate and S/N with the numbers shown?');
   }
   else if(name==='unlockBooking')actionPassword=await confirmAction(name,true);
   else if(!/^(get|suggest)/.test(name))await confirmAction(name);
@@ -216,9 +217,7 @@ function newButton() {
 }
 function renderDashboard() {
   const {summary:d,orders,suggestions:s} = state.data;
-  const filter=state.dashboardInvoice||'upcoming';
-  const withBill=voucherOrders(orders,true),withoutBill=voucherOrders(orders,false);
-  const upcoming=filter==='issued'?withBill:filter==='unissued'?withoutBill:orders.filter(o=>o.status!=='Delivered').slice(0,6);
+  const upcoming=orders.filter(o=>o.status!=='Delivered').slice(0,6);
   setContent(`<header class="dashboard-head">
     <div class="page-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div>${newButton()}</div>
     ${backupButton()}
@@ -232,13 +231,7 @@ function renderDashboard() {
       </section>
       <section class="counts">${['Bookings','Pending','Delivered'].map((label,i)=>`<div class="card"><strong>${[d.totalOrders,d.pending,d.delivered][i]}</strong><small>${label}</small></div>`).join('')}</section>
     </div>
-    <label class="report-select">Invoice status
-      <select onchange="state.dashboardInvoice=this.value;renderDashboard()">
-      <option value="upcoming">Upcoming deliveries</option>
-      <option value="issued" ${filter==='issued'?'selected':''}>Voucher Yes · Invoice issued (${withBill.length})</option>
-      <option value="unissued" ${filter==='unissued'?'selected':''}>Voucher Yes · Not issued (${withoutBill.length})</option>
-      </select></label>
-    <div class="row section-title"><h2>${filter==='upcoming'?'Upcoming Deliveries':filter==='issued'?'Invoice issued':'Invoice not issued'}</h2><button class="link" onclick="state.search='';showView('orders')">All Orders ${icon('chevron_right')}</button></div>
+    <div class="row section-title"><h2>Upcoming Deliveries</h2><button class="link" onclick="state.search='';showView('orders')">All Orders ${icon('chevron_right')}</button></div>
     <div class="order-list">${upcoming.map((o,i)=>orderCard(o,i===0)).join('') || '<div class="empty">No matching bookings.</div>'}</div>`);
 }
 function renderOrders() {
@@ -1295,7 +1288,8 @@ function plateEditor(button,remove){
   setModal(header(remove?'Delete plate & S/N':'Change plate & S/N',old.CustomerName)+`
     <form id="plate-edit"><div class="modal-body stack">
       <div class="inset">${esc(old.PlateNumber)}<small>${inv?'Invoice '+esc(inv.InvoiceNumber):esc(old.CustomerId)}</small></div>
-      ${remove?'<p>Both numbers will be released. The invoice itself will remain.</p>':`
+      ${remove?`<p>Both numbers will be released. The invoice itself will remain.</p>
+        ${input('App password','platePassword','','required autocomplete="off"','password')}`:`
         <label>New plate · last digits
           ${list.mode==='list'?`<select name="digits" required><option value="">${available.length?'Select an available number':'No available numbers'}</option>${available.map(n=>`<option value="${n}">${displaySerial(n)}</option>`).join('')}</select>`:
           '<input name="digits" required inputmode="numeric" pattern="[0-9]{1,6}" maxlength="6" placeholder="123">'}
@@ -1304,6 +1298,7 @@ function plateEditor(button,remove){
       <small>Any linked invoice PDF will be regenerated with current settings. Its number, date and tax totals stay the same. Previously downloaded files will not change.</small>
     </div>${actions(remove?'Delete plate & S/N':'Save changes','closeModal()','Cancel',remove)}</form>`);
   const form=$('plate-edit'),field=form.elements.digits;
+  if(remove)form.elements.platePassword.focus();
   if(field){
     field.oninput=()=>{
       const n=Number(field.value);
@@ -1316,7 +1311,7 @@ function plateEditor(button,remove){
   }
   form.onsubmit=async e=>{
     e.preventDefault();
-    await run('changePlate',{numberId:old.NumberId,invoiceId:inv?.InvoiceId||'',customerId:old.CustomerId||'',action:remove?'delete':'change',digits:field?.value});
+    await run('changePlate',{numberId:old.NumberId,invoiceId:inv?.InvoiceId||'',customerId:old.CustomerId||'',action:remove?'delete':'change',digits:field?.value},...(remove?[form.elements.platePassword.value]:[]));
     closeModal();
     await refreshApp();
     toast(remove?'Plate and S/N removed':'Plate and S/N updated');
