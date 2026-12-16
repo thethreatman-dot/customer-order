@@ -43,3 +43,15 @@ test('reject invalid suffixes and mismatched series',()=>{
   }
   assert.throws(()=>plate.parseList('1,2,GJ/8552/193/2027/3',base));
 });
+test('plate and serial display use one leading zero while XLS keeps six digits',()=>{
+  const {displaySerial}=require('../public/billing');
+  for(const [n,expected] of [[1,'01'],[12,'012'],[123,'0123'],[1234,'01234'],[12345,'012345'],[123456,'123456']]){
+    assert.equal(plate.short(key(n)),base+expected);
+    assert.equal(displaySerial(n),expected);
+    assert.equal(displaySerial(expected),expected);
+    assert.equal(displaySerial(key(n).slice(-6)),expected);
+    assert.equal(key(expected),base+String(n).padStart(6,'0'));
+  }
+  assert.equal(displaySerial('SA-123'),'SA-123');
+  assert.equal(displaySerial(''),'');
+});

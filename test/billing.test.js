@@ -35,3 +35,14 @@ test('invoice mobile accepts Indian formatting and never invents missing digits'
     assert.equal(invoiceMobile(input),'');
   }
 });
+test('normal item requirements distinguish optional, required and hidden fields',()=>{
+  const {resolveItem}=normalBill;
+  const cfg=Object.fromEntries(['machine','hsn','quantity','rate','cgstRate','sgstRate'].map(key=>[key,{show:true,required:false}]));
+  const settings={raw:{NormalDefaults:JSON.stringify({quantity:2,rate:100,cgst:5,sgst:5})}};
+  assert.equal(normalBill([resolveItem({},cfg,settings)]).totalBill,220);
+  cfg.hsn.required=true;
+  assert.throws(()=>resolveItem({},cfg,settings),/hsn/);
+  cfg.hsn.show=false;
+  assert.equal(resolveItem({hsn:'ABC'},cfg,settings).hsn,'');
+  assert.equal(resolveItem({cgst:'0'},cfg,settings).cgst,'0');
+});

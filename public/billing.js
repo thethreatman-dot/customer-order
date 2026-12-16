@@ -31,3 +31,25 @@ function invoiceMobile(value){
   return match?match[1]:'';
 }
 if(typeof module!=='undefined')module.exports.invoiceMobile=invoiceMobile;
+
+// Compare and print numeric serials consistently, including legacy padded values.
+function displaySerial(value){
+  const raw=String(value??'').trim();
+  if(!/^\d+$/.test(raw))return raw;
+  const digits=raw.replace(/^0+(?=\d)/,'');
+  return digits.length<6?'0'+digits:digits;
+}
+const itemFields={name:'machine',hsn:'hsn',quantity:'quantity',rate:'rate',cgst:'cgstRate',sgst:'sgstRate'};
+function resolveItem(row,cfg,settings){
+  const defaults=JSON.parse(settings.raw.NormalDefaults||'{}');
+  const fallback={name:defaults.name||'Item',hsn:'',quantity:defaults.quantity||1,rate:defaults.rate||settings.defaultTotalBill,
+    cgst:defaults.cgst??settings.cgst,sgst:defaults.sgst??settings.sgst};
+  const item={...row};
+  for(const [key,field] of Object.entries(itemFields)){
+    const blank=!String(item[key]??'').trim();
+    if(!cfg[field].show||(blank&&!cfg[field].required))item[key]=fallback[key];
+    else if(blank)throw Error('Enter '+field+' for every item.');
+  }
+  return item;
+}
+if(typeof module!=='undefined')Object.assign(module.exports,{displaySerial,resolveItem});

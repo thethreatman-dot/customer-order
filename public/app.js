@@ -618,7 +618,7 @@ function platePreview(box){
     if(skipped.length)note+=`<small>Skipped · ${skipped.slice(0,10).join(', ')}${skipped.length>10?'…':''}</small>`;
   }
   preview.innerHTML=note+(!n||n>999999?'No available numbers. Add numbers or change mode.':
-    `<span>${mode==='custom'?'Example for 144':'Next available'}</span><code>${esc(base+String(n).padStart(4,'0'))}</code>`);
+    `<span>${mode==='custom'?'Example for 144':'Next available'}</span><code>${esc(base+displaySerial(n))}</code>`);
 }
 function customPlate(field){
   const p=state.data.settings.plateOptions;
@@ -627,16 +627,17 @@ function customPlate(field){
   const taken=valid&&p.taken.includes(n);
   const msg=!field.value&&!field.required?'':taken?'Already assigned. Choose another number.':valid?'':'Enter digits from 1 to 999999.';
   field.setCustomValidity(msg);
-  $('custom-code').textContent=msg||(valid?p.base+String(n).padStart(4,'0'):p.base+'…');
+  $('custom-code').textContent=msg||(valid?p.base+displaySerial(n):p.base+'…');
   $('custom-code').classList.toggle('negative',!!msg);
-  field.form.elements.serialNumber.value=valid?String(n).padStart(3,'0'):'';
+  field.form.elements.serialNumber.value=valid?displaySerial(n):'';
 }
 function fieldOn(key,normal=false){
   const s=state.data.settings;
   return (normal?s.normalConfig:s.invoiceFieldConfig)[key]?.show!==false;
 }
-function invoiceRequired(key){
-  const cfg=state.data.settings.invoiceFieldConfig[key];
+function invoiceRequired(key,normal=false){
+  const s=state.data.settings;
+  const cfg=(normal?s.normalConfig:s.invoiceFieldConfig)[key];
   return cfg.show&&cfg.required;
 }
 function invoiceWarning(o){
@@ -650,12 +651,13 @@ function invoiceControls(form,normal=false){
     if(!el)continue;
     const show=fieldOn(name==='totalBill'?'rate':name,normal)&&!(normal&&['totalBill','machine','plateNumber','serialNumber'].includes(name));
     el.disabled=el.closest('label').hidden=!show;
-    el.required=show&&!el.readOnly&&(normal||invoiceRequired(name==='totalBill'?'rate':name));
+    el.required=show&&!el.readOnly&&invoiceRequired(name==='totalBill'?'rate':name,normal);
     const label=el.closest('label').firstChild;
     if(label.nodeType===3)label.textContent=label.textContent.replace(/\s*\*\s*$/,'')+(el.required?' *':'');
+    if(name==='serialNumber')el.onblur=()=>{el.value=displaySerial(el.value);};
     if(name==='mobile'){
-      el.maxLength=normal?10:20;
-      el.pattern=normal?'[0-9]{10}':'.*';
+      el.maxLength=20;
+      el.pattern='.*';
       el.oninput=()=>el.setCustomValidity(el.value.trim()&&!invoiceMobile(el.value)?'Enter a 10-digit mobile number.':'');
       el.oninput();
     }
@@ -888,7 +890,7 @@ function lineFields(defaults=false){
   const values=JSON.parse(s.raw.NormalDefaults||'null')||{name:'',hsn:s.hsn,quantity:1,rate:s.defaultTotalBill||'',cgst:s.cgst,sgst:s.sgst};
   const labels=['Item description','HSN / SAC','Quantity','Rate before GST (₹)','CGST (%)','SGST (%)'];
   return `<div class="form-grid">${lineKeys.map((k,i)=>{
-    const required=!defaults||!['name','rate','hsn'].includes(k);
+    const required=defaults?!['name','rate','hsn'].includes(k):invoiceRequired(itemFields[k],true);
     const attrs=i<2?'maxlength="'+(i===0?120:20)+'"':`step="0.01" min="${i<4?'0.01':'0'}" max="${[999999,9999999999,100,100][i-2]}"`;
     return input(labels[i]+(required?' *':''),(defaults?'default_':'item_')+k,values[k],attrs+(required?' required':''),i<2?'text':'number');
   }).join('')}</div>`;
@@ -903,6 +905,10 @@ function addLine(){
 }
 function readItems(){
   return [...$('line-items').children].map(row=>Object.fromEntries(lineKeys.map(k=>[k,row.querySelector('[name=item_'+k+']').value])));
+}
+function previewItem(row){
+  const s=state.data.settings;
+  return resolveItem(row,s.normalConfig,s);
 }
 function lineTotals(){
   const separate=$('different-taxes').checked;
@@ -933,12 +939,12 @@ function lineTotals(){
     row.querySelector('button').hidden=items.length===1;
     const note=row.querySelector('small');
     try{
-      const t=normalBill([items[i]]);
+      const t=normalBill([previewItem(items[i])]);
       note.textContent=`CGST ${t.cgst}% · ${money(t.cgstAmount)} / SGST ${t.sgst}% · ${money(t.sgstAmount)} · Total ${money(t.totalBill)}`;
     }catch{note.textContent='Complete item details';}
   });
   try{
-    const t=normalBill(items);
+    const t=normalBill(items.map(previewItem));
     $('line-total').innerHTML=`<span>${items.length} item(s) · GST ${money(t.cgstAmount+t.sgstAmount)}</span><strong>${money(t.totalBill)}</strong>`;
   }catch(e){$('line-total').textContent=e.message;}
 }
@@ -1047,7 +1053,7 @@ async function openQuickInvoiceModal(){
   form.onsubmit=async e=>{
     e.preventDefault();
     const p=Object.fromEntries(new FormData(form));
-    if(!$('subsidy-toggle').checked){p.groupTaxes=$('different-taxes').checked;p.items=readItems();normalBill(p.items);}
+    if(!$('subsidy-toggle').checked){p.groupTaxes=$('different-taxes').checked;p.items=readItems();normalBill(p.items.map(previewItem));}
     const result=await run('issueStandalone',{...p,billType:$('subsidy-toggle').checked?'subsidy':'normal',cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
     showSavedInvoice(result,!result.normal);
     await refreshApp();
@@ -1228,8 +1234,11 @@ async function submitSettings(e) {
   p.NormalDefaults=JSON.stringify(Object.fromEntries([...lineKeys,'customerName','mobile','address','pinCode'].map(k=>[k,p['default_'+k]])));
   p.RequiredCustomerFields=JSON.stringify([...e.target.querySelectorAll('.customer-required:checked')].map(box=>box.value));
   p.StrictDelivery=$('strict-date').checked?'Yes':'No';
-  p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked,required:b.checked&&b.closest('.invoice-option').querySelector('.fld-required').checked}])));
-  p.NormalFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.normal-show')].map(b=>[b.dataset.k,{show:b.checked}])));
+  for(const [name,selector] of [['InvoiceFieldConfig','.fld-show'],['NormalFieldConfig','.normal-show']]){
+    p[name]=JSON.stringify(Object.fromEntries([...e.target.querySelectorAll(selector)].map(b=>[b.dataset.k,{
+      show:b.checked,required:b.checked&&b.closest('.invoice-option').querySelector('.fld-required').checked
+    }])));
+  }
   await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');
 }
 
