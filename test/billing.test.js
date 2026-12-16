@@ -46,3 +46,14 @@ test('normal item requirements distinguish optional, required and hidden fields'
   assert.equal(resolveItem({hsn:'ABC'},cfg,settings).hsn,'');
   assert.equal(resolveItem({cgst:'0'},cfg,settings).cgst,'0');
 });
+test('normal invoice tables grow and reserve room for totals and footer',()=>{
+  const {tableLayout}=require('../lib/grouped');
+  const heights=[1,2,3,4,5,6].map(n=>tableLayout([n],199)[0]);
+  assert.equal(heights[0],148);
+  heights.forEach((h,i)=>{
+    assert.ok(h+10<=199);
+    if(i)assert.ok(h>heights[i-1]);
+  });
+  const pair=tableLayout([2,1],182);
+  assert.ok(pair[0]>=90&&pair[1]>=68&&pair[0]+pair[1]+20<=182);
+});

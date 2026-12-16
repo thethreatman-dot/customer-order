@@ -371,7 +371,7 @@ async function editOrder(orderId) {
   state.bookingDraft = {
     step: 1, orderId, customerId: d.customer.CustomerId, machine: d.order.machine, dateOfVisit: d.order.dateOfVisit,
     customerName: d.customer.Name, reference: d.customer.Reference, mobile: d.customer.Mobile, pinCode: d.customer.PinCode,
-    address: d.customer.Address, expectedDeliveryDate: d.order.expectedDeliveryDate, voucher: d.order.voucher,
+    address: d.customer.Address, expectedDeliveryDate: d.order.expectedDeliveryDate, voucher: d.order.voucher, invoiceLinked:issued(d.order),
     totalBill: d.order.baseAmount, remarks: d.order.remarks
   };
   renderBookingView();
@@ -403,7 +403,23 @@ function renderBookingView() {
       <div class="modal-body split">${schedule}${customer}${voucher}</div>
       ${actions(editing?'Save Changes':'Next: Advance Payment '+icon('arrow_forward'))}
     </form>`,'wide');
-  setupBooking(modal.querySelector('form'));
+  const form=modal.querySelector('form');
+  setupBooking(form);
+  if(d.invoiceLinked&&d.voucher==='Yes'){
+    const no=form.querySelector('[name=voucher][value=No]');
+    const warning=document.createElement('p');
+    warning.className='inset negative';
+    warning.setAttribute('role','alert');
+    warning.hidden=true;
+    no.closest('.voucher').after(warning);
+    no.addEventListener('change',()=>{
+      if(!no.checked)return;
+      form.elements.voucher.value='Yes';
+      warning.hidden=false;
+      warning.textContent='This customer has a linked invoice. Delete the invoice before changing Voucher Applied to No.';
+      warning.scrollIntoView({block:'nearest'});
+    });
+  }
 }
 async function submitStep1(e) {
   e.preventDefault();
@@ -955,7 +971,7 @@ function setBillType(form){
   $('plate-warning').hidden=!blocked;
   $('direct-fields').hidden=blocked;
   form.querySelector('.form-actions .btn-primary').hidden=blocked;
-  for(const field of form.querySelectorAll('[name=serialNumber],[name=plateNumber],[name=voucher]')){
+  for(const field of form.querySelectorAll('[name=serialNumber],[name=plateNumber]')){
     field.disabled=!subsidy;
     field.closest('label').hidden=!subsidy;
   }
@@ -986,7 +1002,7 @@ function setBillType(form){
   invoiceControls(form,!subsidy);
   form.querySelector('.subsidy-hsn').hidden=!subsidy||!fieldOn('hsn');
   $('bill-kind').textContent=subsidy?'Yes · Subsidy':'No · Normal';
-  $('bill-note').textContent=subsidy?'Select a booking or fill in the details below. You can add a new customer after issuing the bill.':'Saved only in Reports → Invoices. No customer profile or booking will be created.';
+  $('bill-note').textContent=subsidy?'Direct subsidy bills count as Voucher Yes. Existing bookings use their saved voucher status.':'Saved only in Reports → Invoices. No customer profile or booking will be created.';
 }
 async function openQuickInvoiceModal(){
   const request=++version;
@@ -1016,7 +1032,6 @@ async function openQuickInvoiceModal(){
       ${input('Before GST (₹) *','totalBill',s.defaultTotalBill,'min="0.01" max="9999999999.99" required step="0.01" oninput="previewGST(this.form)" '+(s.lockTotalBill?'readonly':''),'number')}
       <small class="subsidy-hsn">HSN / SAC · ${esc(s.hsn)}</small>
       <div class="tax-preview"></div>
-      <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>I confirm this customer has applied for a subsidy voucher</label>
     `)}
     </div>
     <fieldset id="normal-items" class="plain-fields stack" disabled hidden>
