@@ -11,21 +11,21 @@ function loadScript(src){
   return scripts.get(src);
 }
 
-function confirmAction(name){
-  const titles={issueStandalone:'Issue invoice',attachInvoiceCustomer:'Create customer',saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
+function confirmAction(name,password=false,message=""){
+  const titles={unlockBooking:"Edit customer details",deleteInvoice:"Delete linked invoice",getBackup:"Download all customers",issueStandalone:'Issue invoice',attachInvoiceCustomer:'Create customer',saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
   return new Promise((resolve,reject)=>{
     const d=document.createElement('dialog');
     d.setAttribute('aria-label','Confirm action');
     d.innerHTML=`<header class="modal-head"><h2>${titles[name]||'Confirm changes'}</h2></header>
-      <form method="dialog"><div class="modal-body"><label>App password<input type="password" required autocomplete="off" autofocus></label></div>
+      <form method="dialog"><div class="modal-body">${message?`<p>${esc(message)}</p>`:''}${password?'<label>App password<input type="password" required autocomplete="off" autofocus></label>':message?'':'Proceed with this action?'}</div>
       <footer class="form-actions"><button type="button" class="btn btn-secondary">Cancel</button><button value="ok" class="btn btn-primary">Confirm</button></footer></form>`;
     document.body.append(d);
     d.querySelector('button').onclick=()=>d.close();
     d.onclose=()=>{
       const field=d.querySelector('input');
-      if(d.returnValue==='ok') resolve(field.value);
+      if(d.returnValue==='ok') resolve(field?.value);
       else reject(new Error('Action cancelled'));
-      field.value='';
+      if(field)field.value='';
       d.remove();
     };
     d.showModal();
@@ -365,7 +365,7 @@ function settingsExtras(s,fields,cfg,normal=false){
   return `
     <div class="stack full config">
       <div class="row"><h3>${normal?"Normal bill template":"Invoice template"}</h3><button type="button" class="link" onclick="samplePDF(${normal})">${icon('download')}Sample PDF</button></div>
-      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. The invoice sequence, GST rates and bank details are shared.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
+      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Multiple items print on additional itemised pages with individual tax rates.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
       <div class="form-grid">${asset(normal?'NormalTemplatePDF':'TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${normal?'':asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
       <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>

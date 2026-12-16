@@ -1,24 +1,37 @@
 const getPool = require('../lib/pool');
 const { execute, ensureSchema } = require('../lib/code');
-const { authed, secret } = require('../lib/auth');
+const { authed, secret, token } = require('../lib/auth');
+const crypto=require('crypto');
+
+// A short-lived edit grant belongs to one booking. The password never enters booking data or history.
+function signature(orderId,expires){
+  return crypto.createHmac('sha256',secret()).update(JSON.stringify(['edit-booking',orderId,expires])).digest('hex');
+}
 module.exports = async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'POST only' });
-  if (!secret()) return res.status(500).json({ ok: false, error: 'APP_PASSWORD is not set in Vercel environment variables.' });
-  if (!authed(req)) return res.status(401).json({ ok: false, error: 'Login required' });
-  try {
-    const pool = getPool();
-    await ensureSchema(pool);
-    const { name, args } = req.body || {};
-    const rpcName = String(name);
-    const rpcArgs = Array.isArray(args) ? args : [];
-    if (!/^(get|suggest)/.test(rpcName) && req.body.actionPassword !== secret()) {
-      throw new Error('Incorrect app password. No changes saved.');
+  res.setHeader('Cache-Control','no-store');
+  if(req.method!=='POST')return res.status(405).json({ok:false,error:'POST only'});
+  if(!authed(req))return res.status(401).json({ok:false,error:'Login required'});
+  try{
+    const {name,args,actionPassword,editGrant,confirmed}=req.body||{};
+    const params=Array.isArray(args)?args:[];
+    const editing=name==='saveBooking'&&!!params[0]?.orderId;
+    if(typeof name!=='string'||name==='setupDatabase')throw new Error('Unavailable');
+    if(['unlockBooking','deleteCustomer','deleteInvoice'].includes(name)){
+      if(actionPassword!==secret())throw new Error('Incorrect app password.');
+      if(name==='unlockBooking'){
+        const expires=Date.now()+7200000;
+        return res.json({ok:true,result:{expires,signature:signature(params[0],expires)}});
+      }
+    }else if(editing){
+      if(!(editGrant?.expires>Date.now())||editGrant.signature!==signature(params[0].orderId,editGrant.expires))
+        throw new Error('Reopen Edit Booking to authorize changes.');
+    }else if(!/^(get|suggest)/.test(name)&&confirmed!==true){
+      throw new Error('Please refresh the app and confirm this action.');
     }
-    if (rpcName === 'setupDatabase') throw new Error('Unavailable');
-    const result = await execute(pool, rpcName, rpcArgs);
-    res.status(200).json({ ok: true, result });
-  } catch (e) {
-    res.status(200).json({ ok: false, error: e.message || String(e) });
-  }
+    if(name==='getBootstrap')res.setHeader('Set-Cookie',`auth=${token()}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=31536000`);
+    const pool=getPool();
+    await ensureSchema(pool);
+    const result=await execute(pool,name,params);
+    res.status(200).json({ok:true,result});
+  }catch(e){res.status(200).json({ok:false,error:e.message||String(e)});}
 };

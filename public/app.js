@@ -58,8 +58,13 @@ function askLogin() {
   return loginPending;
 }
 async function run(name, ...args) {
-  const actionPassword=/^(get|suggest)/.test(name) ? undefined : name==='deleteCustomer' ? args.splice(1,1)[0] : await confirmAction(name);
-  const r = await fetch('/api/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args, actionPassword }) });
+  const editing=name==='saveBooking'&&args[0].orderId;
+  let actionPassword;
+  if(name==='deleteCustomer')actionPassword=args.splice(1,1)[0];
+  else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Plate and serial numbers will be released. Payments and delivery details stay.');
+  else if(name==='unlockBooking')actionPassword=await confirmAction(name,true);
+  else if(!/^(get|suggest)/.test(name))await confirmAction(name);
+  const r=await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,args,actionPassword,confirmed:true,editGrant:editing?state.editGrant:undefined})});
   if (r.status === 401) { await askLogin(); if(actionPassword) throw new Error('Signed in. Please submit again.'); return run(name, ...args); }
   const j = await r.json();
   if (!j.ok) throw new Error(j.error);
@@ -110,8 +115,9 @@ function setContent(markup) {
 async function refreshApp(notify = false) {
   try {
     state.data = await run('getBootstrap');
-    const name = state.data.settings.businessName || 'Siddharth Agro';
+    const name = state.data.settings.raw.HeaderName || state.data.settings.businessName || 'Siddharth Agro';
     $('brand-name').textContent = name === 'Siddharth Agriculture and Engineering Works' ? 'Siddharth Agro' : name;
+    document.title=$('brand-name').textContent;
     $('brand-name').title = name;
     $('brand-mark').textContent = name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
     await showView(state.view, false);
@@ -206,7 +212,8 @@ function renderDashboard() {
   const upcoming = orders.filter(o=>o.status!=='Delivered').slice(0,6);
   setContent(`<header class="dashboard-head">
     <div class="page-title"><div><h1>Dashboard</h1><p>Today’s overview</p></div>${newButton()}</div>
-    <div class="inset next"><span>Next Inv: <code>${esc(s.invoiceNumber)}</code></span><span>Next Plate: <code>${esc(s.plateNumber||(state.data.settings.plateOptions.mode==='custom'?'Custom':'None available'))}</code></span></div>
+    ${backupButton()}
+    <div class="inset next"><span>Next Inv: <code>${esc(s.invoiceNumber||"Custom")}</code></span><span>Next Plate: <code>${esc(s.plateNumber||(state.data.settings.plateOptions.mode==='custom'?'Custom':'None available'))}</code></span></div>
     </header>
     <div class="overview">
       <section class="card finance">
@@ -221,6 +228,7 @@ function renderDashboard() {
 }
 function renderOrders() {
   setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
+    ${backupButton()}
     <div class="filters"><input type="search" aria-label="Search orders" placeholder="Search name, ID, phone, plate, S/N or invoice" value="${esc(state.search)}" oninput="state.search=this.value;filterOrders()">
     ${quickInvoiceButton()}</div><div class="order-layout orders-page">${filterPanel()}<section><p id="match-count"></p><div class="order-list" id="orders"></div></section></div>`);
   filterOrders();
@@ -277,10 +285,10 @@ function renderProfile() {
   const d=state.selected, {order:o,customer:c,totals:t}=d, id=esc(o.orderId);
   const percent=o.totalBill ? Math.round(t.totalPaid/o.totalBill*100) : 0;
   const tel=esc(String(c.Mobile).replace(/[^+0-9]/g,''));
-  const count=d.payments.length;
+  const count=d.payments.filter(p=>Number(p.TotalAmount)>0).length;
   const tabs=[['summary','Details'],['payments',`Payments (${count})`],['documents',`Docs (${d.documents.length})`]];
   const breakdown=[['Initial Advance',t.advanceInitial],['Other Payments',t.otherPayments],['Total Advance',t.totalAdvance]];
-  if(t.deliveryPayment) breakdown.push(['Delivery Payment',t.deliveryPayment]);
+  if(o.status==="Delivered") breakdown.push(['Delivery Payment',t.deliveryPayment]);
   setContent(`<header class="profile-head">
       <button class="icon-btn" aria-label="Back" onclick="backFromProfile()">${icon('arrow_back')}</button>
       <div><h2>Customer Profile</h2><code>Order ${esc(o.customerId)}</code></div>
@@ -337,6 +345,7 @@ function profilePanel(d,tel) {
     ['confirmation_number','Voucher Applied',o.voucher],
     ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
     ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:''],
+    ...(issued(o)?[['delete','Invoice actions','Remove and reissue',deleteInvoiceButton(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber})]]:[]),
     ['tag','Plate No.',o.plateNumber || 'Not Issued'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
     ['event','Date of Visit',dateText(o.dateOfVisit)],['person','Reference',c.Reference],
     ['notes','Remarks',o.remarks],['notes','Delivery Remarks',o.deliveryRemarks]
@@ -352,6 +361,7 @@ function startNewBooking() {
 }
 
 async function editOrder(orderId) {
+  state.editGrant=await run("unlockBooking",orderId);
   const request=++version;
   const d = await run('getOrderDetail', orderId);
   if (request!==version) return;
@@ -398,6 +408,7 @@ async function submitStep1(e) {
   const d=state.bookingDraft;
   if(d.orderId) {
     const result=await run('saveBooking',{...fd,orderId:d.orderId});
+    state.editGrant=null;
     await afterSave(result);
     return toast('Booking updated');
   }
@@ -451,7 +462,7 @@ function contextStrip(o) {
   return `<div class="row inset context"><span>${esc(o.customerName)}</span><small>${esc(o.machine)}</small></div>`;
 }
 function payWidgetHtml(p, init = {}, noteName='note', note='', optional=false) {
-  const upiOpts = (state.data.settings.upiAccounts || []).map(a => `<option value="${esc(a)}" ${a === init.upiAccount ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  const upiOpts = [...new Set([...(state.data.settings.upiAccounts||[]),init.upiAccount].filter(Boolean))].map(a => `<option value="${esc(a)}" ${a === init.upiAccount ? 'selected' : ''}>${esc(a)}</option>`).join('');
   return `<div class="stack payment" id="${p}-pw">
     <div><label>Payment Mode ${optional ? "(optional)" : "*"}</label>
     <div class="mode-pills">
@@ -510,7 +521,7 @@ function openPayment(p) {
   $('payment-form').onsubmit=async e=>{
     e.preventDefault();
     const payload={...Object.fromEntries(new FormData(e.target)),paymentType:type,orderId:o.orderId,paymentId:p?.PaymentId,lines:readPayWidget('pay')};
-    await afterSave(await run(p?'updatePayment':'savePayment',payload),'payments');
+    await afterSave(await run(p&&!p.placeholder?'updatePayment':'savePayment',payload),'payments');
     toast('Payment saved');
   };
 }
@@ -616,7 +627,7 @@ function numberFields(o,invoice=false){
   const serial=locked?o.serialNumber:custom?'':s.serialNumber;
   const serialInput=input('Serial No. *','serialNumber',serial,locked?'readonly':'required');
   return `<div class="pair">
-    ${input('Invoice No. *','invoiceNumber',locked?o.invoiceNumber:s.invoiceNumber,locked?'readonly':'required')}
+    ${input('Invoice No. *','invoiceNumber',locked?o.invoiceNumber:s.invoiceNumber,locked||state.data.settings.raw.InvoiceMode!=='custom'?'readonly':'required maxlength="32" placeholder="Enter unique number"')}
     ${invoice?input('Invoice Date *','invoiceDate',o.deliveryDate||today(),'required','date'):serialInput}
     </div>
     ${custom?`<label>Plate No. / UCC · last digits *
@@ -649,28 +660,63 @@ async function getFormOrder(id) {
 async function openDelivery(orderId) {
   const o=await getFormOrder(orderId);
   if(!o) return;
-  if(allocationBlocked(o))return;
-  const editing=o.status==='Delivered';
+  const request=version;
+  const d=await run('getOrderDetail',orderId);
+  if(request!==version)return;
+  const editing=o.status==='Delivered',canIssue=issued(o)||o.voucher==='Yes';
+  const p=d.payments.find(x=>x.PaymentType==='Delivery payment'&&!x.placeholder);
   const delivery=group('Delivery Details',`
     ${input('Delivery Date *','deliveryDate',o.deliveryDate || today(),'required','date')}
     ${noteBox('deliveryRemarks',o.deliveryRemarks,'Delivery notes (optional)')}`);
-  const numbers=o.voucher==='Yes' || issued(o) ? group('Invoice &amp; Plate',numberFields(o),issued(o)?'Issued':'* Required'):'';
-  const payment=editing?'':group('Delivery Payment',payWidgetHtml('delp',{},'', '',true));
+  const numbers=`<label class="card row bill-switch"><span>Handover Invoice?<small>${issued(o)?'Use existing subsidy invoice '+esc(o.invoiceNumber):canIssue?'Issue a subsidy invoice':'Voucher Yes is required for invoicing'}</small></span>
+    <input type="checkbox" role="switch" id="handover" ${d.handover?'checked':''} ${canIssue?'':'disabled'}></label>
+    <fieldset class="plain-fields" id="handover-fields" hidden disabled>${group('Subsidy invoice',numberFields(o))}</fieldset>`;
+  const payment=group('Delivery Payment',input('Payment date','paymentDate',p?.PaymentDate||o.deliveryDate||today(),'required','date')+payWidgetHtml('delp',paymentInit(p?.lines||[]),'paymentNote',p?.Note,true));
   setModal(header(editing?'Edit Delivery':'Deliver Machine','Order '+o.customerId)+`
-    <form onsubmit="return submitDelivery(event,'${esc(orderId)}',${editing})">
-      <div class="modal-body stack">${contextStrip(o)}
+    <form id="delivery-form"><div class="modal-body stack">${contextStrip(o)}
         ${billBreakdown(o)}
         <div class="delivery-layout"><div class="stack">${delivery}${numbers}</div>${payment}</div>
-      </div>
-      ${actions(icon('local_shipping')+(editing?'Save Changes':'Confirm Delivery'))}
-    </form>`,editing?'grouped':'grouped wide');
+      </div>${actions(icon('local_shipping')+(editing?'Save Changes':'Confirm Delivery'))}
+    </form>`,'grouped wide');
+  const form=$('delivery-form'),h=$('handover'),box=$('handover-fields');
+  h.onchange=()=>{
+    if(h.checked&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
+      toast('No plates available. Update plate settings first.',true);h.checked=false;
+    }
+    box.disabled=box.hidden=!h.checked;
+  };
+  h.onchange();
+  updatePayWidget('delp');
+  const initial=JSON.stringify(readPayWidget('delp'));
+  if(!p)form.elements.deliveryDate.onchange=()=>form.elements.paymentDate.value=form.elements.deliveryDate.value;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const lines=readPayWidget('delp');
+    const payload={orderId,isEdit:editing,handover:h.checked,...Object.fromEntries(new FormData(form)),
+      payment:{lines,paymentId:p?.PaymentId,updatedAt:p?.UpdatedAt,changed:initial!==JSON.stringify(lines)}};
+    await afterSave(await run('saveDelivery',payload));
+    toast(editing?'Delivery updated':'Delivered!');
+  };
 }
-async function submitDelivery(e,orderId,isEdit) {
-  e.preventDefault();
-  const payload={orderId,isEdit,...Object.fromEntries(new FormData(e.target))};
-  if(!isEdit) payload.payment={lines:readPayWidget('delp')};
-  await afterSave(await run('saveDelivery',payload));
-  toast(isEdit?'Delivery updated':'Delivered!');
+function deleteInvoiceButton(x){
+  return `<button class="link negative" data-order="${esc(x.OrderId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">Delete invoice</button>`;
+}
+async function removeInvoice(button){
+  const {order,id,number}=button.dataset;
+  await run('deleteInvoice',order,id,number);
+  await refreshApp();
+  toast('Invoice deleted. You can issue a replacement.');
+}
+function backupButton(){
+  return `<button class="link backup" onclick="downloadBackup(this)">${icon('download')}Download customers PDF</button>`;
+}
+async function downloadBackup(button){
+  await confirmAction('getBackup',false,'Include all customers, archived bookings and individual payments. Store this private PDF securely.');
+  button.disabled=true;
+  try{
+    const bytes=Uint8Array.from(atob(await run('getBackup')),c=>c.charCodeAt(0));
+    download(bytes,'Customers-'+today()+'.pdf','application/pdf');
+  }finally{button.disabled=false;}
 }
 function recordSummary(o) {
   return `Bookings (${o.orderIds.length}) · Archived (${o.archived}) · Invoices (${o.invoices}) · Payments (${o.payments}) · Docs (${o.documents})`;
@@ -787,6 +833,44 @@ async function selectInvoiceCustomer(id){
   if(issued(state.selected.order))return toast('Already issued. Use View Invoice in the profile.');
   await openInvoiceModal(id);
 }
+const lineKeys=['name','hsn','quantity','rate','cgst','sgst'];
+function lineFields(defaults=false){
+  const s=state.data.settings;
+  const values=JSON.parse(s.raw.NormalDefaults||'null')||{name:'',hsn:s.hsn,quantity:1,rate:s.defaultTotalBill||'',cgst:s.cgst,sgst:s.sgst};
+  const labels=['Item description','HSN / SAC','Quantity','Rate before GST (₹)','CGST (%)','SGST (%)'];
+  return `<div class="form-grid">${lineKeys.map((k,i)=>{
+    const required=k!=='hsn'&&!(defaults&&['name','rate'].includes(k));
+    const attrs=i<2?'maxlength="'+(i===0?120:20)+'"':`step="0.01" min="${i<4?'0.01':'0'}" max="${[999999,9999999999,100,100][i-2]}"`;
+    return input(labels[i]+(required?' *':''),(defaults?'default_':'item_')+k,values[k],attrs+(required?' required':''),i<2?'text':'number');
+  }).join('')}</div>`;
+}
+function addLine(){
+  const list=$('line-items');
+  if(list.children.length>=100)return toast('Maximum 100 items',true);
+  list.insertAdjacentHTML('beforeend',`<section class="card stack"><div class="row"><h3></h3>
+    <button class="link negative" type="button" onclick="this.closest('section').remove();lineTotals()">Remove</button></div>
+    ${lineFields()}<small></small></section>`);
+  lineTotals();
+}
+function readItems(){
+  return [...$('line-items').children].map(row=>Object.fromEntries(lineKeys.map(k=>[k,row.querySelector('[name=item_'+k+']').value])));
+}
+function lineTotals(){
+  const items=readItems();
+  [...$('line-items').children].forEach((row,i)=>{
+    row.querySelector('h3').textContent='Item '+(i+1);
+    row.querySelector('button').hidden=items.length===1;
+    const note=row.querySelector('small');
+    try{
+      const t=normalBill([items[i]]);
+      note.textContent=`CGST ${money(t.cgstAmount)} · SGST ${money(t.sgstAmount)} · Total ${money(t.totalBill)}`;
+    }catch{note.textContent='Complete item details';}
+  });
+  try{
+    const t=normalBill(items);
+    $('line-total').innerHTML=`<span>${items.length} item(s) · GST ${money(t.cgstAmount+t.sgstAmount)}</span><strong>${money(t.totalBill)}</strong>`;
+  }catch(e){$('line-total').textContent=e.message;}
+}
 function setBillType(form){
   const subsidy=$('subsidy-toggle').checked;
   const blocked=subsidy&&form.dataset.blocked==='true';
@@ -798,6 +882,29 @@ function setBillType(form){
     field.disabled=!subsidy;
     field.closest('label').hidden=!subsidy;
   }
+  if(subsidy&&form.dataset.prefilled){
+    const defaults=JSON.parse(state.data.settings.raw.NormalDefaults||'{}');
+    for(const k of ['customerName','address','pinCode','mobile']){
+      if(form.elements[k].value===defaults[k])form.elements[k].value='';
+    }
+    form.elements.pinCode.dispatchEvent(new Event("input"));
+    delete form.dataset.prefilled;
+  }
+  if(!subsidy&&!form.dataset.prefilled){
+    const defaults=JSON.parse(state.data.settings.raw.NormalDefaults||'{}');
+    for(const k of ['customerName','address','pinCode','mobile']){
+      if(!form.elements[k].value&&defaults[k])form.elements[k].value=defaults[k];
+    }
+    form.elements.pinCode.dispatchEvent(new Event("input"));
+    form.dataset.prefilled='yes';
+  }
+  $('normal-items').hidden=$('normal-items').disabled=subsidy;
+  for(const key of ['machine','totalBill']){
+    const el=form.elements[key];
+    el.disabled=!subsidy;el.closest('label').hidden=!subsidy;
+  }
+  form.querySelector('.tax-preview').hidden=form.querySelector('.subsidy-hsn').hidden=!subsidy;
+  if(!subsidy&&!$('line-items').children.length)addLine();
   $('bill-kind').textContent=subsidy?'Yes · Subsidy':'No · Normal';
   $('bill-note').textContent=subsidy?'Select a booking or fill in the details below. You can add a new customer after issuing the bill.':'Saved only in Reports → Invoices. No customer profile or booking will be created.';
 }
@@ -827,11 +934,22 @@ async function openQuickInvoiceModal(){
     ${group('Invoice details',`
       ${numberFields({},true)}
       ${input('Before GST (₹) *','totalBill',s.defaultTotalBill,'min="0.01" max="9999999999.99" required step="0.01" oninput="previewGST(this.form)" '+(s.lockTotalBill?'readonly':''),'number')}
-      <small>HSN / SAC · ${esc(s.hsn)}</small>
+      <small class="subsidy-hsn">HSN / SAC · ${esc(s.hsn)}</small>
       <div class="tax-preview"></div>
       <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>Confirm voucher applied</label>
     `)}
-    </div></div>`;
+    </div>
+    <fieldset id="normal-items" class="plain-fields stack" disabled hidden>
+      <div id="line-items" class="stack" oninput="lineTotals()"></div>
+      <button type="button" class="btn btn-secondary" onclick="addLine()">+ Add item</button>
+      <div id="line-total" class="live-bar" aria-live="polite"></div>
+      <details class="card"><summary>Bank details for this bill</summary><div class="form-grid">
+        ${input('Account holder','accountHolder',s.raw.AccountHolder)}
+        ${input('Bank and branch','bankAndBranch',s.raw.BankAndBranch)}
+        ${input('Account number','accountNumber',s.raw.AccountNumber)}
+        ${input('IFSC','ifsc',s.raw.IFSC)}
+      </div></details>
+    </fieldset></div>`;
   setModal(header('Issue Invoice')+`<form id="standalone" data-blocked="${blocked}">
     <div class="modal-body stack">
       <label class="card row bill-switch"><span>Subsidy bill?<small id="bill-kind"></small></span>
@@ -846,12 +964,13 @@ async function openQuickInvoiceModal(){
   $('buyer-query').onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
   const form=$('standalone');
   setBillType(form);
-  form.elements.invoiceNumber.readOnly=true;
+
   previewGST(form);
   setupBooking(form);
   form.onsubmit=async e=>{
     e.preventDefault();
     const p=Object.fromEntries(new FormData(form));
+    if(!$('subsidy-toggle').checked){p.items=readItems();normalBill(p.items);}
     const result=await run('issueStandalone',{...p,billType:$('subsidy-toggle').checked?'subsidy':'normal',cgst:s.cgst,sgst:s.sgst,hsn:s.hsn});
     showSavedInvoice(result,!result.normal);
     await refreshApp();
@@ -947,6 +1066,7 @@ function renderSettingsView() {
   const s = state.data.settings.raw || {};
   const fields = state.data.settings.invoiceFields || [];
   const fcfg = state.data.settings.invoiceFieldConfig || {};
+  const buyerDefaults=JSON.parse(s.NormalDefaults||'{}');
   const archived = state.records.map((record,index)=>({record,index})).filter(({record})=>record.archived===record.orderIds.length);
   const settings=state.data.settings;
   const mode={increment:'Automatic sequence',list:'From list',custom:'Custom entry'}[settings.plateOptions.mode];
@@ -968,10 +1088,18 @@ function renderSettingsView() {
         <small>Rates apply to bookings without an invoice. Issued totals stay fixed. CSV totalBill is before GST.</small>
       </section>
       </div>`)}
-      ${settingsGroup('Subsidy invoice setup','Shared numbering, template, logo and fields',`
-      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
-        ${settingsExtras(s,fields,fcfg)}`)}
-      ${settingsGroup('Normal invoice setup','Separate template and fields · invoice only',settingsExtras(s,settings.normalFields,settings.normalConfig,true))}
+      ${settingsGroup('Invoice numbering','Shared by normal and subsidy bills',`
+        <div class="choices">${['increment','custom'].map(m=>`<label class="tick"><input name="InvoiceMode" type="radio" value="${m}" ${(s.InvoiceMode||'increment')===m?'checked':''}>${m==='increment'?'Auto increment · first available':'Custom · enter each number'}</label>`).join('')}</div>
+      <div><label>Invoice Starting Number</label><input name="InvoiceStartNumber" required min="1" max="999999999999" type="number" value="${esc(s.InvoiceStartNumber || '470')}"></div>
+      `)}
+      ${settingsGroup('Subsidy invoice setup','Template, logo and fields',`${settingsExtras(s,fields,fcfg)}`)}
+      ${settingsGroup('Normal invoice setup','Default item, GST, template and fields',`<h3>Prefill each item</h3>${lineFields(true)}
+        <details><summary>Optional buyer defaults</summary><div class="form-grid">
+        ${input('Name','default_customerName',buyerDefaults.customerName)}
+        ${input('Mobile','default_mobile',buyerDefaults.mobile,'pattern="[0-9]{10}"')}
+        ${input('Address','default_address',buyerDefaults.address)}
+        ${input('PIN','default_pinCode',buyerDefaults.pinCode,'pattern="[0-9]{6}"')}
+        </div></details>`+settingsExtras(s,settings.normalFields,settings.normalConfig,true))}
       ${settingsGroup('Bank details','Account printed on the invoice',`
         <div class="form-grid">
           ${input('Account holder','AccountHolder',s.AccountHolder)}
@@ -981,6 +1109,7 @@ function renderSettingsView() {
         </div>
       `)}
       ${settingsGroup('Business &amp; booking options','Address, machines and UPI accounts',`<div class="form-grid">
+      ${input('App header name','HeaderName',s.HeaderName,'maxlength="60" placeholder="Use business name"')}
       <div><label>Business Name</label><input name="BusinessName" value="${esc(s.BusinessName || '')}"></div>
       <div><label>Business Address</label><input name="BusinessAddress" value="${esc(s.BusinessAddress || '')}"></div>
       <div><label>Machines (one per line)</label><textarea name="Machines">${esc(s.Machines || '')}</textarea></div>
@@ -1006,6 +1135,7 @@ function renderSettingsView() {
 async function submitSettings(e) {
   e.preventDefault();
   const p = Object.fromEntries(new FormData(e.target).entries());
+  p.NormalDefaults=JSON.stringify(Object.fromEntries([...lineKeys,'customerName','mobile','address','pinCode'].map(k=>[k,p['default_'+k]])));
   p.RequiredCustomerFields=JSON.stringify([...e.target.querySelectorAll('.customer-required:checked')].map(box=>box.value));
   p.StrictDelivery=$('strict-date').checked?'Yes':'No';
   p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked}])));
@@ -1044,13 +1174,13 @@ function renderRegistriesView() {
   const rows=records.map(x=>{
     const invoice=state.regTab==='inv', plate=state.regTab==='plate';
     const action=invoice||!x.CustomerId?'printInvoice':'openOrder';
-    return `<button class="item" onclick="${action}('${esc(x.OrderId)}')">
+    return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
       <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.CustomerId || (x.Source==="Normal bill"?"Normal bill":"Subsidy bill"))} · ${esc(x.CustomerName)}</small></span>
       ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
-    </button>`;
+    </button>${invoice&&x.CustomerId?deleteInvoiceButton(x):''}</div>`;
   }).join('');
   setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>

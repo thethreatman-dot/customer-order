@@ -455,3 +455,13 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
 .bill-switch input:checked{background:var(--primary);border-color:var(--primary)}
 .bill-switch input:checked::before{transform:translateX(20px);background:var(--on-primary)}
 #standalone .pair:has(>label[hidden]){grid-template-columns:1fr}
+
+.plain-fields{min-width:0;padding:0;border:0;margin:0}
+[hidden]{display:none!important}
+.registry-entry{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.registry-entry .item{min-width:0;flex:1;border:0}
+.registry-entry>.link{margin-right:12px;font-size:12px;max-width:68px}
+.backup{justify-self:start;margin:0 0 12px;font-size:13px}
+#normal-items summary{cursor:pointer}
+#normal-items details[open] summary{margin-bottom:14px}
+#handover:disabled{opacity:.45;cursor:not-allowed}
