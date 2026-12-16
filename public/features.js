@@ -384,9 +384,10 @@ function settingsExtras(s,fields,cfg,normal=false){
   return `
     <div class="stack full config">
       <div class="row"><h3>${normal?"Normal bill template":"Invoice template"}</h3><button type="button" class="link" onclick="samplePDF(${normal})">${icon('download')}Sample PDF</button></div>
-      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Select Different taxes? on a normal invoice to start each GST group on a fresh page.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Untick to leave a value blank. Removing the PDF restores the standard invoice.</p>
+      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Different taxes? places separate rate tables side by side.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Unchecked inputs are hidden. Hidden rates and quantities use saved defaults. Hidden invoice numbers are assigned automatically. Removing the PDF restores the standard invoice.</p>
       <div class="form-grid">${asset(normal?'NormalTemplatePDF':'TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${normal?'':asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
+      <p>Checked inputs are required and printed. Booking and bank details come from the customer and settings. Calculated fields are filled automatically. Uncheck PIN to also hide State and PIN.</p>
       <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>
     </div>
 `;

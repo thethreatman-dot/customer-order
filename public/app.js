@@ -155,6 +155,7 @@ function menu(o, profile=false) {
       <button onclick="editOrder('${id}')">${icon('edit')}Edit Booking</button>
       ${issued(o) ? `<button onclick="printInvoice('${id}')">${icon('receipt_long')}View Invoice</button>`
        : `<button onclick="openInvoiceModal('${id}')">${icon('receipt_long')}Create Invoice</button>`}
+      ${profile?`<button onclick="customerReceipt()">${icon('receipt_long')}Booking receipt</button>`:''}
       <button onclick="showUpload('${id}')">${icon('photo_camera')}Upload Photo</button>
       ${profile ? `<button onclick="selectTab('audit')">${icon('history')}History</button>` : ''}
       <button class="negative" onclick="deleteOrderPrompt('${id}')">${icon('delete')}Delete Customer</button>
@@ -441,8 +442,9 @@ async function submitNewWithAdvance(e) {
   e.preventDefault();
   const {advance,step,...data}=state.bookingDraft;
   const payload={...data,...Object.fromEntries(new FormData(e.target)),advanceLines:readPayWidget('adv')};
-  await afterSave(await run('saveBooking', payload));
-  toast('Booking saved');
+  const created=await run('saveBooking',payload);
+  await afterSave(created);
+  await customerReceipt(created);
 }
 function billBreakdown(o){
   if(o.legacy)return '';
@@ -628,6 +630,27 @@ function customPlate(field){
   $('custom-code').classList.toggle('negative',!!msg);
   field.form.elements.serialNumber.value=valid?String(n).padStart(3,'0'):'';
 }
+function fieldOn(key,normal=false){
+  const s=state.data.settings;
+  return (normal?s.normalConfig:s.invoiceFieldConfig)[key]?.show!==false;
+}
+function invoiceControls(form,normal=false){
+  const names=['invoiceNumber','invoiceDate','plateNumber','serialNumber','customerName','address','mobile','pinCode','machine','accountNumber','ifsc','accountHolder','bankAndBranch','totalBill'];
+  for(const name of names){
+    const el=form.elements[name];
+    if(!el)continue;
+    const show=fieldOn(name==='totalBill'?'rate':name,normal)&&!(normal&&['totalBill','machine','plateNumber','serialNumber'].includes(name));
+    el.disabled=el.closest('label').hidden=!show;
+    el.required=show&&!el.readOnly;
+  }
+  const loc=form.querySelector('#locations');
+  if(loc)loc.hidden=!fieldOn('address',normal);
+  const suggestions=form.querySelector('.place-list');
+  if(suggestions)suggestions.hidden=!fieldOn('address',normal);
+  if(loc&&!fieldOn('address',normal))loc.querySelector('details')?.removeAttribute('open');
+  const bank=form.querySelector('#normal-items details');
+  if(bank)bank.hidden=!['accountNumber','accountHolder','bankAndBranch','ifsc'].some(k=>fieldOn(k,true));
+}
 function numberFields(o,invoice=false){
   const s=state.data.suggestions,locked=issued(o),p=state.data.settings.plateOptions;
   const custom=!locked&&p.mode==='custom';
@@ -645,7 +668,7 @@ function numberFields(o,invoice=false){
     ${invoice?serialInput:''}`;
 }
 function allocationBlocked(o){
-  if(issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
+  if(!fieldOn('plateNumber')||issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
   setModal(header('No available plates',o.customerId)+`<div class="modal-body"><p>Add available numbers or switch allocation mode in Settings.</p></div>
     <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
     <button class="btn btn-primary" onclick="closeModal();showView('settings')">Plate settings</button></footer>`);
@@ -688,12 +711,13 @@ async function openDelivery(orderId) {
     </form>`,'grouped wide');
   const form=$('delivery-form'),h=$('handover'),box=$('handover-fields');
   h.onchange=()=>{
-    if(h.checked&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
+    if(h.checked&&fieldOn('plateNumber')&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
       toast('No plates available. Update plate settings first.',true);h.checked=false;
     }
     box.disabled=box.hidden=!h.checked;
   };
   h.onchange();
+  invoiceControls(form);
   updatePayWidget('delp');
   const initial=JSON.stringify(readPayWidget('delp'));
   if(!p)form.elements.deliveryDate.onchange=()=>form.elements.paymentDate.value=form.elements.deliveryDate.value;
@@ -847,7 +871,7 @@ function lineFields(defaults=false){
   const values=JSON.parse(s.raw.NormalDefaults||'null')||{name:'',hsn:s.hsn,quantity:1,rate:s.defaultTotalBill||'',cgst:s.cgst,sgst:s.sgst};
   const labels=['Item description','HSN / SAC','Quantity','Rate before GST (₹)','CGST (%)','SGST (%)'];
   return `<div class="form-grid">${lineKeys.map((k,i)=>{
-    const required=k!=='hsn'&&!(defaults&&['name','rate'].includes(k));
+    const required=!defaults||!['name','rate','hsn'].includes(k);
     const attrs=i<2?'maxlength="'+(i===0?120:20)+'"':`step="0.01" min="${i<4?'0.01':'0'}" max="${[999999,9999999999,100,100][i-2]}"`;
     return input(labels[i]+(required?' *':''),(defaults?'default_':'item_')+k,values[k],attrs+(required?' required':''),i<2?'text':'number');
   }).join('')}</div>`;
@@ -865,11 +889,18 @@ function readItems(){
 }
 function lineTotals(){
   const separate=$('different-taxes').checked;
+  for(const key of ['name','hsn','quantity','rate']){
+    for(const el of $('line-items').querySelectorAll('[name=item_'+key+']')){
+      const hidden=!fieldOn(key==='name'?'machine':key,true);
+      el.disabled=el.closest('label').hidden=hidden;
+      if(hidden&&!el.value)el.value=({name:'Item',quantity:1,rate:state.data.settings.defaultTotalBill,hsn:''})[key];
+    }
+  }
   for(const k of ['cgst','sgst']){
     const inputs=$('line-items').querySelectorAll('[name=item_'+k+']');
     inputs.forEach((el,i)=>{
       const shared=!separate&&i>0;
-      el.closest('label').hidden=el.disabled=shared;
+      el.closest('label').hidden=el.disabled=shared||!fieldOn(k+'Rate',true);
       if(shared){
         el.dataset.individual??=el.value;
         el.value=inputs[0].value;
@@ -921,7 +952,7 @@ function setBillType(form){
     form.elements.pinCode.dispatchEvent(new Event("input"));
     form.dataset.prefilled='yes';
   }
-  $('tax-choice').hidden=subsidy;
+  $('tax-choice').hidden=subsidy||(!fieldOn('cgstRate',true)&&!fieldOn('sgstRate',true));
   $('normal-items').hidden=$('normal-items').disabled=subsidy;
   for(const key of ['machine','totalBill']){
     const el=form.elements[key];
@@ -929,6 +960,8 @@ function setBillType(form){
   }
   form.querySelector('.tax-preview').hidden=form.querySelector('.subsidy-hsn').hidden=!subsidy;
   if(!subsidy&&!$('line-items').children.length)addLine();
+  invoiceControls(form,!subsidy);
+  form.querySelector('.subsidy-hsn').hidden=!subsidy||!fieldOn('hsn');
   $('bill-kind').textContent=subsidy?'Yes · Subsidy':'No · Normal';
   $('bill-note').textContent=subsidy?'Select a booking or fill in the details below. You can add a new customer after issuing the bill.':'Saved only in Reports → Invoices. No customer profile or booking will be created.';
 }
@@ -938,7 +971,7 @@ async function openQuickInvoiceModal(){
   if(request!==version)return;
   state.data=data;
   const s=data.settings;
-  const blocked=s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
+  const blocked=fieldOn('plateNumber')&&s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
   const picker=`<details class="card buyer-picker">
     <summary>${icon('list_alt')}Select from existing ${icon('expand_more')}</summary>
     <input id="buyer-query" aria-label="Search existing customers" type="search" placeholder="Name, ID, village, reference, S/N, mobile…" oninput="searchInvoiceCustomers()">
@@ -960,7 +993,7 @@ async function openQuickInvoiceModal(){
       ${input('Before GST (₹) *','totalBill',s.defaultTotalBill,'min="0.01" max="9999999999.99" required step="0.01" oninput="previewGST(this.form)" '+(s.lockTotalBill?'readonly':''),'number')}
       <small class="subsidy-hsn">HSN / SAC · ${esc(s.hsn)}</small>
       <div class="tax-preview"></div>
-      <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>Confirm voucher applied</label>
+      <label class="tick"><input type="checkbox" name="voucher" value="Yes" required>I confirm this customer has applied for a subsidy voucher</label>
     `)}
     </div>
     <fieldset id="normal-items" class="plain-fields stack" disabled hidden>
@@ -968,10 +1001,10 @@ async function openQuickInvoiceModal(){
       <button type="button" class="btn btn-secondary" onclick="addLine()">+ Add item</button>
       <div id="line-total" class="live-bar" aria-live="polite"></div>
       <details class="card"><summary>Bank details for this bill</summary><div class="form-grid">
-        ${input('Account holder','accountHolder',s.raw.AccountHolder)}
-        ${input('Bank and branch','bankAndBranch',s.raw.BankAndBranch)}
-        ${input('Account number','accountNumber',s.raw.AccountNumber)}
-        ${input('IFSC','ifsc',s.raw.IFSC)}
+        ${input('Account holder *','accountHolder',s.raw.AccountHolder)}
+        ${input('Bank and branch *','bankAndBranch',s.raw.BankAndBranch)}
+        ${input('Account number *','accountNumber',s.raw.AccountNumber)}
+        ${input('IFSC *','ifsc',s.raw.IFSC)}
       </div></details>
     </fieldset></div>`;
   setModal(header('Issue Invoice')+`<form id="standalone" data-blocked="${blocked}">
@@ -988,10 +1021,12 @@ async function openQuickInvoiceModal(){
   searchInvoiceCustomers();
   $('buyer-query').onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
   const form=$('standalone');
+  form.addEventListener('invalid',e=>{const box=e.target.closest('details');if(box)box.open=true;},true);
   setBillType(form);
 
   previewGST(form);
   setupBooking(form);
+  invoiceControls(form);
   form.onsubmit=async e=>{
     e.preventDefault();
     const p=Object.fromEntries(new FormData(form));
@@ -1025,12 +1060,17 @@ function showSavedInvoice(r,ask=false){
 }
 
 function addInvoiceCustomer(r){
-  const b=r.standalone,required=state.data.settings.requiredCustomerFields.includes('reference');
+  const b=r.standalone,keys=state.data.settings.requiredCustomerFields,required=keys.includes('reference');
+  const missing=[['Name','customerName'],['Mobile','mobile'],['PinCode','pinCode'],['Address','address'],['Machine','machine']]
+    .filter(([prop])=>!b[prop]).map(([,key])=>{
+      const must=key==='machine'||keys.includes(key);
+      return input((customerFields[key]||'Machine')+(must?' *':''),key,'',must?'required':'');
+    }).join('');
   setModal(header('Create Customer','Invoice #'+r.invoiceNumber)+`<form id="link-customer">
     <div class="modal-body stack">
       <div class="inset"><b>${esc(b.Name)}</b><p>${esc(b.Mobile)} · ${esc(b.Machine)}</p>
         <p>${esc(b.Address)} · ${esc(b.PinCode)}</p></div>
-      <p>The invoice and plate will be linked to a new booking. Balance due starts at ${money(b.totalBill)}. Record earlier payments from the profile.</p>
+      ${missing}<p>The invoice will be linked to a new booking. Balance due starts at ${money(b.totalBill)}. Record earlier payments from the profile.</p>
       <div class="pair">${bookingDates()}</div>
       ${input('Reference'+(required?' *':''),'reference','',required?'required':'')}
       ${noteBox('remarks','','Booking notes (optional)')}
@@ -1045,7 +1085,7 @@ function addInvoiceCustomer(r){
     e.preventDefault();
     const detail=await run('attachInvoiceCustomer',b.OrderId,Object.fromEntries(new FormData(form)));
     await afterSave(detail,'documents');
-    toast('Customer created and invoice linked');
+    await customerReceipt(detail);
   };
 }
 
@@ -1064,15 +1104,22 @@ async function openInvoiceModal(orderId) {
     <button class="btn btn-primary" onclick="editOrder('${esc(o.orderId)}')">${icon('edit')}Edit Booking</button></footer>`);
     return;
   }
+  const missing=['customerName','mobile','address','pinCode'].filter(k=>fieldOn(k)&&!String(k==='customerName'?o.customerName===o.customerId?'':o.customerName:o[k]||'').trim());
+  if(missing.length){
+    setModal(header('Complete customer details',o.customerId)+`<div class="modal-body">Required for this invoice: ${missing.map(k=>customerFields[k]).join(', ')}.</div>
+      <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="editOrder('${esc(orderId)}')">Edit Booking</button></footer>`);
+    return;
+  }
   if(allocationBlocked(o))return;
   setModal(header('Create Invoice','Order '+o.customerId)+`
     <form id="invoice-form"><div class="modal-body stack">
       ${contextStrip(o)}
       ${billBreakdown(o)}
-      <small>HSN / SAC · ${esc(o.hsn)}</small>
+      ${fieldOn('hsn')?`<small>HSN / SAC · ${esc(o.hsn)}</small>`:''}
       ${group('Invoice Details',numberFields(o,true),'* Required')}
       <p>Once issued, the invoice number, plate and serial number are fixed.</p>
     </div>${actions(icon('receipt_long')+'Issue Invoice')}</form>`,'grouped');
+  invoiceControls($('invoice-form'));
   $('invoice-form').onsubmit=async e=>{
     e.preventDefault();
     try {
