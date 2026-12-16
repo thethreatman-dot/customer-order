@@ -24,3 +24,10 @@ function normalBill(rows){
   return {items,cgst,sgst,hsn,baseAmount:sum('baseAmount'),cgstAmount:sum('cgstAmount'),sgstAmount:sum('sgstAmount'),totalBill:sum('totalBill')};
 }
 if(typeof module!=='undefined')module.exports=normalBill;
+
+function invoiceMobile(value){
+  const digits=String(value??'').trim().replace(/[\s()-]/g,'');
+  const match=/^(?:\+?91|0)?(\d{10})$/.exec(digits);
+  return match?match[1]:'';
+}
+if(typeof module!=='undefined')module.exports.invoiceMobile=invoiceMobile;

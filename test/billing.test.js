@@ -26,3 +26,12 @@ test('group non-adjacent items by the exact tax pair and preserve rounded amount
   assert.deepEqual(groups.map(g=>g.totalBill),[525,236,210]);
   assert.equal(groups.reduce((sum,g)=>sum+g.totalBill,0),b.totalBill);
 });
+test('invoice mobile accepts Indian formatting and never invents missing digits',()=>{
+  const {invoiceMobile}=require('../public/billing');
+  for(const input of ['9876543210','+91 98765-43210','09876543210','91 9876543210']){
+    assert.equal(invoiceMobile(input),'9876543210');
+  }
+  for(const input of ['123456789','',null,'9876543210 ext 2']){
+    assert.equal(invoiceMobile(input),'');
+  }
+});

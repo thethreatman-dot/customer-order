@@ -373,6 +373,11 @@ function assetSelected(file){
   delete file.dataset.reset;
   $('status-'+file.id).textContent=file.files[0].name+' · save to apply';
 }
+function toggleInvoiceRequirement(box){
+  const required=box.closest('.invoice-option').querySelector('.fld-required');
+  required.disabled=!box.checked;
+  if(required.disabled)required.checked=false;
+}
 function settingsExtras(s,fields,cfg,normal=false){
   const current=key=>s[key]||(key==='NormalTemplatePDF'?s.NormalDefaultPDF:'');
   const asset=(key,title,accept)=>`<div class="stack inset asset-choice">
@@ -384,11 +389,17 @@ function settingsExtras(s,fields,cfg,normal=false){
   return `
     <div class="stack full config">
       <div class="row"><h3>${normal?"Normal bill template":"Invoice template"}</h3><button type="button" class="link" onclick="samplePDF(${normal})">${icon('download')}Sample PDF</button></div>
-      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Different taxes? places separate rate tables side by side.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Unchecked inputs are hidden. Hidden rates and quantities use saved defaults. Hidden invoice numbers are assigned automatically. Removing the PDF restores the standard invoice.</p>
+      ${normal?'<p>Use a separate fillable PDF without plate or serial fields. Numbering is shared. Different taxes? lists each rate in a separate table below the previous one.</p>':''}\n      <p>Upload a fillable PDF with text fields named as shown below. Keep static artwork on the page. Use businessName, businessAddress and logo for the header. Unchecked inputs are hidden. Hidden rates and quantities use saved defaults. Hidden invoice numbers are assigned automatically. Removing the PDF restores the standard invoice.</p>
       <div class="form-grid">${asset(normal?'NormalTemplatePDF':'TemplatePDF','Fillable PDF · up to 2 MB','.pdf')}${normal?'':asset('LogoPNG','Logo · PNG compressed to 150 KB','.png')}</div>
       <h3>Invoice fields</h3>
-      <p>Checked inputs are required and printed. Booking and bank details come from the customer and settings. Calculated fields are filled automatically. Uncheck PIN to also hide State and PIN.</p>
-      <div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>
+      <p>${normal?'Checked inputs are required and printed.':'Show controls the form and PDF. Required prevents a missing input. Blank optional dates and numbers are assigned automatically. A blank rate uses the billing default.'} Booking and bank details come from the customer and settings. Calculated fields are filled automatically. Uncheck PIN to also hide State and PIN.</p>
+      ${normal?'':`<div class="invoice-options">
+        <div class="invoice-option"><b>Field</b><b>Show</b><b>Required</b></div>
+        ${fields.map(f=>`<div class="invoice-option"><span>${esc(f.label)}<small>${esc(f.key)}</small></span>
+          <input type="checkbox" aria-label="Show ${esc(f.label)}" class="fld-show" data-k="${f.key}" onchange="toggleInvoiceRequirement(this)" ${cfg[f.key].show?'checked':''}>
+          <input type="checkbox" aria-label="Require ${esc(f.label)}" class="fld-required" ${cfg[f.key].show?(cfg[f.key].required?'checked':''):'disabled'}>
+        </div>`).join('')}</div>`}
+      ${normal?`<div class="choices">${fields.map(f=>`<label class="tick"><input type="checkbox" class="${normal?'normal-show':'fld-show'}" data-k="${f.key}" ${cfg[f.key]?.show!==false?'checked':''}><span>${esc(f.label)}<small>${f.key}</small></span></label>`).join('')}</div>`:''}
     </div>
 `;
 }

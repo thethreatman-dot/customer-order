@@ -457,7 +457,8 @@ function billBreakdown(o){
 }
 function previewGST(form){
   const f=form.elements,s=state.data.settings;
-  const base=Math.round(Number((f.DefaultTotalBill||f.totalBill).value)*100);
+  const value=(f.DefaultTotalBill||f.totalBill).value;
+  const base=Math.round(Number(form.id==='standalone'&&!value&&!invoiceRequired('rate')?s.defaultTotalBill:value)*100);
   const cgst=Number(f.CGST?.value??s.cgst),sgst=Number(f.SGST?.value??s.sgst);
   const tax=n=>Math.round(base*Math.round(n*100)/10000);
   form.querySelector('.tax-preview').innerHTML=billBreakdown({baseAmount:base/100,cgst,sgst,cgstAmount:tax(cgst)/100,sgstAmount:tax(sgst)/100,totalBill:(base+tax(cgst)+tax(sgst))/100});
@@ -624,15 +625,23 @@ function customPlate(field){
   const n=Number(field.value);
   const valid=/^\d{1,6}$/.test(field.value)&&n>0;
   const taken=valid&&p.taken.includes(n);
-  const msg=taken?'Already assigned. Choose another number.':valid?'':'Enter digits from 1 to 999999.';
+  const msg=!field.value&&!field.required?'':taken?'Already assigned. Choose another number.':valid?'':'Enter digits from 1 to 999999.';
   field.setCustomValidity(msg);
-  $('custom-code').textContent=msg||p.base+String(n).padStart(4,'0');
+  $('custom-code').textContent=msg||(valid?p.base+String(n).padStart(4,'0'):p.base+'…');
   $('custom-code').classList.toggle('negative',!!msg);
   field.form.elements.serialNumber.value=valid?String(n).padStart(3,'0'):'';
 }
 function fieldOn(key,normal=false){
   const s=state.data.settings;
   return (normal?s.normalConfig:s.invoiceFieldConfig)[key]?.show!==false;
+}
+function invoiceRequired(key){
+  const cfg=state.data.settings.invoiceFieldConfig[key];
+  return cfg.show&&cfg.required;
+}
+function invoiceWarning(o){
+  if(!fieldOn('mobile')||invoiceMobile(o.mobile))return '';
+  return `<p class="inset">${invoiceRequired('mobile')?'Edit Booking and enter a 10-digit mobile number before issuing.':'Missing or incomplete mobile number. This invoice will leave it blank. Edit Booking to include it.'}</p>`;
 }
 function invoiceControls(form,normal=false){
   const names=['invoiceNumber','invoiceDate','plateNumber','serialNumber','customerName','address','mobile','pinCode','machine','accountNumber','ifsc','accountHolder','bankAndBranch','totalBill'];
@@ -641,7 +650,15 @@ function invoiceControls(form,normal=false){
     if(!el)continue;
     const show=fieldOn(name==='totalBill'?'rate':name,normal)&&!(normal&&['totalBill','machine','plateNumber','serialNumber'].includes(name));
     el.disabled=el.closest('label').hidden=!show;
-    el.required=show&&!el.readOnly;
+    el.required=show&&!el.readOnly&&(normal||invoiceRequired(name==='totalBill'?'rate':name));
+    const label=el.closest('label').firstChild;
+    if(label.nodeType===3)label.textContent=label.textContent.replace(/\s*\*\s*$/,'')+(el.required?' *':'');
+    if(name==='mobile'){
+      el.maxLength=normal?10:20;
+      el.pattern=normal?'[0-9]{10}':'.*';
+      el.oninput=()=>el.setCustomValidity(el.value.trim()&&!invoiceMobile(el.value)?'Enter a 10-digit mobile number.':'');
+      el.oninput();
+    }
   }
   const loc=form.querySelector('#locations');
   if(loc)loc.hidden=!fieldOn('address',normal);
@@ -668,7 +685,7 @@ function numberFields(o,invoice=false){
     ${invoice?serialInput:''}`;
 }
 function allocationBlocked(o){
-  if(!fieldOn('plateNumber')||issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
+  if(!invoiceRequired('plateNumber')||issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
   setModal(header('No available plates',o.customerId)+`<div class="modal-body"><p>Add available numbers or switch allocation mode in Settings.</p></div>
     <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
     <button class="btn btn-primary" onclick="closeModal();showView('settings')">Plate settings</button></footer>`);
@@ -701,7 +718,7 @@ async function openDelivery(orderId) {
     ${noteBox('deliveryRemarks',o.deliveryRemarks,'Delivery notes (optional)')}`);
   const numbers=`<label class="card row bill-switch"><span>Handover Invoice?<small>${issued(o)?'Use existing subsidy invoice '+esc(o.invoiceNumber):canIssue?'Issue a subsidy invoice':'Voucher Yes is required for invoicing'}</small></span>
     <input type="checkbox" role="switch" id="handover" ${d.handover?'checked':''} ${canIssue?'':'disabled'}></label>
-    <fieldset class="plain-fields" id="handover-fields" hidden disabled>${group('Subsidy invoice',numberFields(o))}</fieldset>`;
+    <fieldset class="plain-fields" id="handover-fields" hidden disabled>${issued(o)?'':invoiceWarning(o)}${group('Subsidy invoice',numberFields(o))}</fieldset>`;
   const payment=group('Delivery Payment',input('Payment date','paymentDate',p?.PaymentDate||o.deliveryDate||today(),'required','date')+payWidgetHtml('delp',paymentInit(p?.lines||[]),'paymentNote',p?.Note,true));
   setModal(header(editing?'Edit Delivery':'Deliver Machine','Order '+o.customerId)+`
     <form id="delivery-form"><div class="modal-body stack">${contextStrip(o)}
@@ -711,7 +728,7 @@ async function openDelivery(orderId) {
     </form>`,'grouped wide');
   const form=$('delivery-form'),h=$('handover'),box=$('handover-fields');
   h.onchange=()=>{
-    if(h.checked&&fieldOn('plateNumber')&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
+    if(h.checked&&invoiceRequired('plateNumber')&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
       toast('No plates available. Update plate settings first.',true);h.checked=false;
     }
     box.disabled=box.hidden=!h.checked;
@@ -971,7 +988,7 @@ async function openQuickInvoiceModal(){
   if(request!==version)return;
   state.data=data;
   const s=data.settings;
-  const blocked=fieldOn('plateNumber')&&s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
+  const blocked=invoiceRequired('plateNumber')&&s.plateOptions.mode!=='custom'&&!data.suggestions.plateNumber;
   const picker=`<details class="card buyer-picker">
     <summary>${icon('list_alt')}Select from existing ${icon('expand_more')}</summary>
     <input id="buyer-query" aria-label="Search existing customers" type="search" placeholder="Name, ID, village, reference, S/N, mobile…" oninput="searchInvoiceCustomers()">
@@ -1104,9 +1121,11 @@ async function openInvoiceModal(orderId) {
     <button class="btn btn-primary" onclick="editOrder('${esc(o.orderId)}')">${icon('edit')}Edit Booking</button></footer>`);
     return;
   }
-  const missing=['customerName','mobile','address','pinCode'].filter(k=>fieldOn(k)&&!String(k==='customerName'?o.customerName===o.customerId?'':o.customerName:o[k]||'').trim());
+  const missing=['customerName','mobile','address','pinCode'].filter(k=>invoiceRequired(k)&&!String(k==='customerName'?o.customerName===o.customerId?'':o.customerName:o[k]||'').trim());
+  if(invoiceRequired('mobile')&&o.mobile&&!invoiceMobile(o.mobile))missing.push('mobile');
+  if(invoiceRequired('pinCode')&&o.pinCode&&!/^\d{6}$/.test(o.pinCode))missing.push('pinCode');
   if(missing.length){
-    setModal(header('Complete customer details',o.customerId)+`<div class="modal-body">Required for this invoice: ${missing.map(k=>customerFields[k]).join(', ')}.</div>
+    setModal(header('Complete customer details',o.customerId)+`<div class="modal-body">Please enter ${missing.map(k=>k==='mobile'?'a 10-digit mobile number':k==='pinCode'?'a 6-digit PIN':customerFields[k]).join(', ')} before issuing this invoice.</div>
       <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="editOrder('${esc(orderId)}')">Edit Booking</button></footer>`);
     return;
   }
@@ -1116,7 +1135,7 @@ async function openInvoiceModal(orderId) {
       ${contextStrip(o)}
       ${billBreakdown(o)}
       ${fieldOn('hsn')?`<small>HSN / SAC · ${esc(o.hsn)}</small>`:''}
-      ${group('Invoice Details',numberFields(o,true),'* Required')}
+      ${invoiceWarning(o)}${group('Invoice Details',numberFields(o,true),'* Required')}
       <p>Once issued, the invoice number, plate and serial number are fixed.</p>
     </div>${actions(icon('receipt_long')+'Issue Invoice')}</form>`,'grouped');
   invoiceControls($('invoice-form'));
@@ -1209,7 +1228,7 @@ async function submitSettings(e) {
   p.NormalDefaults=JSON.stringify(Object.fromEntries([...lineKeys,'customerName','mobile','address','pinCode'].map(k=>[k,p['default_'+k]])));
   p.RequiredCustomerFields=JSON.stringify([...e.target.querySelectorAll('.customer-required:checked')].map(box=>box.value));
   p.StrictDelivery=$('strict-date').checked?'Yes':'No';
-  p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked}])));
+  p.InvoiceFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.fld-show')].map(b=>[b.dataset.k,{show:b.checked,required:b.checked&&b.closest('.invoice-option').querySelector('.fld-required').checked}])));
   p.NormalFieldConfig=JSON.stringify(Object.fromEntries([...document.querySelectorAll('.normal-show')].map(b=>[b.dataset.k,{show:b.checked}])));
   await run('saveSettings',p,await readAssets()); await refreshApp(); toast('Settings saved!');
 }
