@@ -9,6 +9,7 @@ function signature(orderId,expires){
 }
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Normal-Invoice-Layout','2026-12-17');
   if(req.method!=='POST')return res.status(405).json({ok:false,error:'POST only'});
   if(!authed(req))return res.status(401).json({ok:false,error:'Login required'});
   try{
