@@ -57,3 +57,14 @@ test('normal invoice tables grow and reserve room for totals and footer',()=>{
   const pair=tableLayout([2,1],182);
   assert.ok(pair[0]>=90&&pair[1]>=68&&pair[0]+pair[1]+20<=182);
 });
+test('inline checks match invoice aliases and padded plates within the same series',()=>{
+  const {invoiceKey,duplicateNumberMessage:check}=require('../public/billing');
+  const base='GJ/08552/0193/2026/';
+  const index={invoices:['470','A-12'].map(invoiceKey),plates:[base+'000123']};
+  for(const n of ['470','0470','a-012',' A-0012 '])assert.match(check(index,'invoice',n),/already issued/);
+  for(const n of ['123','0123','000123'])assert.match(check(index,'plate',n,base),/already assigned/);
+  assert.equal(check(index,'plate','123',base.replace('2026','2025')),'');
+  assert.equal(check(index,'invoice','4700'),'');
+  assert.equal(check(index,'plate','124',base),'');
+  assert.equal(check(index,'invoice',''),'');
+});

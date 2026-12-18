@@ -73,6 +73,7 @@ async function run(name, ...args) {
   if (r.status === 401) { await askLogin(); if(actionPassword) throw new Error('Signed in. Please submit again.'); return run(name, ...args); }
   const j = await r.json();
   if (!j.ok) throw new Error(j.error);
+  if(j.result?.numberIndex)cacheNumbers(j.result.numberIndex);
   return j.result;
 }
 function toast(msg, isError = false) {
@@ -98,12 +99,10 @@ function closeModal() {
   modal.close();
   modal.replaceChildren();
 }
-modal.addEventListener('cancel', e => { e.preventDefault(); closeModal(); });
-modal.addEventListener('click', e => {
-  if (e.target !== modal) return;
-  const r = modal.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeModal();
-});
+// Keep all dialogs (including nested confirmations) open until an explicit action.
+document.addEventListener('cancel',event=>{
+  if(event.target.tagName==='DIALOG')event.preventDefault();
+},true);
 function header(title, subtitle = '', step = '') {
   return `<header class="modal-head"><div><h2 id="sheet-title">${esc(title)} ${step ? `<span class="step">${step}</span>` : ''}</h2>
     ${subtitle ? `<code>${esc(subtitle)}</code>` : ''}</div><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('close')}</button></header>`;
@@ -641,15 +640,55 @@ function platePreview(box){
   preview.innerHTML=note+(!n||n>999999?'No available numbers. Add numbers or change mode.':
     `<span>${mode==='custom'?'Example for 144':'Next available'}</span><code>${esc(base+displaySerial(n))}</code>`);
 }
+let numberIndex={invoices:[],plates:[]},numberIndexTime=0,numberRefresh;
+function cacheNumbers(index){
+  numberIndex=index;
+  numberIndexTime=Date.now();
+}
+function checkNumber(field,kind,base='',preview){
+  const report=()=>{
+    const message=duplicateNumberMessage(numberIndex,kind,field.value,base);
+    field.setCustomValidity(message);
+    field.setAttribute('aria-invalid',String(!!message));
+    const warning=field.form.querySelector('[data-warning="'+kind+'"]');
+    warning.textContent=message;
+    warning.hidden=!message;
+    if(preview)preview.hidden=!!message;
+  };
+  report();
+  // Recheck long-running forms on a pause, without querying on every keystroke.
+  clearTimeout(numberRefresh);
+  if(Date.now()-numberIndexTime<15000)return;
+  numberRefresh=setTimeout(async()=>{
+    if(!field.isConnected)return;
+    const previous=numberIndex;
+    try{
+      const latest=await run('getNumberIndex');
+      if(previous===numberIndex)cacheNumbers(latest);
+      if(field.isConnected)field.form.querySelectorAll('[data-number-check]').forEach(el=>el.refreshNumber());
+    }catch{ /* Keep the local result. The server checks again on save. */ }
+  },450);
+}
+function watchNumber(field,kind,base='',preview){
+  if(field.dataset.numberCheck)return;
+  field.dataset.numberCheck=kind;
+  const warning=document.createElement('small');
+  warning.hidden=true;
+  warning.dataset.warning=kind;
+  warning.id=kind+'-warning';
+  warning.setAttribute('role','alert');
+  field.setAttribute('aria-describedby',warning.id);
+  field.after(warning);
+  field.refreshNumber=()=>checkNumber(field,kind,base,preview);
+  field.addEventListener('input',field.refreshNumber);
+  field.addEventListener('focus',field.refreshNumber);
+  field.refreshNumber();
+}
 function customPlate(field){
   const p=state.data.settings.plateOptions;
   const n=Number(field.value);
   const valid=/^\d{1,6}$/.test(field.value)&&n>0;
-  const taken=valid&&p.taken.includes(n);
-  const msg=!field.value&&!field.required?'':taken?'Already assigned. Choose another number.':valid?'':'Enter digits from 1 to 999999.';
-  field.setCustomValidity(msg);
-  $('custom-code').textContent=msg||(valid?p.base+displaySerial(n):p.base+'…');
-  $('custom-code').classList.toggle('negative',!!msg);
+  $('custom-code').textContent=valid?p.base+displaySerial(n):p.base+'…';
   field.form.elements.serialNumber.value=valid?displaySerial(n):'';
 }
 function fieldOn(key,normal=false){
@@ -675,6 +714,10 @@ function invoiceControls(form,normal=false){
     el.required=show&&!el.readOnly&&invoiceRequired(name==='totalBill'?'rate':name,normal);
     const label=el.closest('label').firstChild;
     if(label.nodeType===3)label.textContent=label.textContent.replace(/\s*\*\s*$/,'')+(el.required?' *':'');
+    if(show&&!el.readOnly){
+      if(name==='invoiceNumber')watchNumber(el,'invoice');
+      if(name==='plateNumber')watchNumber(el,'plate',state.data.settings.plateOptions.base,$('custom-code'));
+    }
     if(name==='serialNumber')el.onblur=()=>{el.value=displaySerial(el.value);};
     if(name==='mobile'){
       el.maxLength=20;
@@ -1303,11 +1346,10 @@ function plateEditor(button,remove){
     field.oninput=()=>{
       const n=Number(field.value);
       const valid=/^[0-9]{1,6}$/.test(field.value)&&n>0;
-      const message=valid?'':'Enter a number from 1 to 999999.';
-      field.setCustomValidity(message);
-      $('plate-preview').textContent=valid?base+displaySerial(n)+' · S/N '+displaySerial(n):message;
+      $('plate-preview').textContent=valid?base+displaySerial(n)+' · S/N '+displaySerial(n):'Enter a number from 1 to 999999.';
     };
     field.oninput();
+    watchNumber(field,'plate',base,$('plate-preview'));
   }
   form.onsubmit=async e=>{
     e.preventDefault();

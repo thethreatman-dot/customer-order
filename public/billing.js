@@ -53,3 +53,18 @@ function resolveItem(row,cfg,settings){
   return item;
 }
 if(typeof module!=='undefined')Object.assign(module.exports,{displaySerial,resolveItem});
+
+function invoiceKey(n){
+  return String(n??'').trim().toUpperCase().replace(/\s/g,'').replace(/(^|\D)0+(?=\d)/g,'$1');
+}
+
+function duplicateNumberMessage(index,kind,value,base=''){
+  const raw=String(value??'').trim();
+  if(!raw)return '';
+  if(kind==='invoice'){
+    return index.invoices.includes(invoiceKey(raw))?'Invoice number already issued. Enter a different number.':'';
+  }
+  if(!/^\d{1,6}$/.test(raw)||Number(raw)<1)return 'Enter digits from 1 to 999999.';
+  return index.plates.includes(base+raw.padStart(6,'0'))?'Plate number already assigned. Enter a different number.':'';
+}
+if(typeof module!=='undefined')Object.assign(module.exports,{invoiceKey,duplicateNumberMessage});

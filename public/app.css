@@ -489,3 +489,5 @@ label.tick {display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
   .plate-actions{justify-content:flex-end;border-top:1px solid var(--line);background:var(--soft);gap:22px}
   .plate-actions .link{min-height:38px}
 }
+dialog [data-warning]{display:block;color:var(--danger);font-size:13px;line-height:1.4;margin-top:5px}
+dialog [data-number-check][aria-invalid=true]{border-color:var(--danger);outline-color:var(--danger)}
