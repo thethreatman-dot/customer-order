@@ -61,6 +61,8 @@ async function run(name, ...args) {
   const editing=name==='saveBooking'&&args[0].orderId;
   let actionPassword;
   if(name==='deleteCustomer')actionPassword=args.splice(1,1)[0];
+  else if(name==='changeInvoiceLink')actionPassword=await confirmAction(args[0].action+'Invoice',true,args.pop());
+  else if(name==='attachInvoiceCustomer')actionPassword=await confirmAction(name,true,'Create this customer and link the saved subsidy invoice?');
   else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Any plate and S/N will be released. '+(args[3]?'Payments and delivery details stay.':'The standalone buyer and bill details will also be removed.'));
   else if(name==='changePlate'){
     const p=args[0];
@@ -352,7 +354,7 @@ function profilePanel(d,tel) {
     ['confirmation_number','Voucher Applied',o.voucher],
     ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
     ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:''],
-    ...(issued(o)?[['delete','Invoice actions','Remove and reissue',deleteInvoiceButton(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber,CustomerId:o.customerId})]]:[]),
+    ...(issued(o)?[['receipt_long','Invoice actions','Manage invoice',invoiceActions(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber,CustomerId:o.customerId})]]:[]),
     ['tag','Plate No.',o.plateNumber || 'Not Issued'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
     ['event','Date of Visit',dateText(o.dateOfVisit)],['person','Reference',c.Reference],
     ['notes','Remarks',o.remarks],['notes','Delivery Remarks',o.deliveryRemarks]
@@ -812,6 +814,48 @@ async function openDelivery(orderId) {
     await afterSave(await run('saveDelivery',payload));
     toast(editing?'Delivery updated':'Delivered!');
   };
+}
+function invoiceActions(x){
+  if(!x.InvoiceId||x.Source==='Normal bill')return deleteInvoiceButton(x);
+  return `<div class="plate-actions invoice-links"><button class="link" data-id="${esc(x.InvoiceId)}"
+    onclick="manageInvoiceLink(this)">${x.CustomerId?'Unlink':'Link customer'}</button>${deleteInvoiceButton(x)}</div>`;
+}
+async function manageInvoiceLink(button){
+  const inv=state.view==='profile'?state.selected.invoice:state.registries.invoices.find(x=>x.InvoiceId===button.dataset.id);
+  if(!inv||inv.InvoiceId!==button.dataset.id)return toast('Refresh and try again.',true);
+  const link=!inv.CustomerId;
+  async function apply(o){
+    if(!o)throw Error('Refresh to load the customer.');
+    const label=inv.InvoiceNumber+' ('+inv.CustomerName+')';
+    const target=o.customerId+' · '+o.customerName+' · '+o.machine;
+    const message=link?`Link invoice ${label} to ${target}? Booking total ${money(o.totalBill)} will use the invoice total ${money(inv.TotalBill)} while linked. Check the buyer and machine before confirming. Payments and the original PDF stay unchanged.`:
+      `Unlink invoice ${label} from ${target}? The PDF, plate and S/N stay with the standalone bill in Reports. Payments stay with the booking. Its original price and current tax settings apply again. Invoice handover will be cleared.`;
+    await run('changeInvoiceLink',{action:link?'link':'unlink',invoiceId:inv.InvoiceId,from:inv.OrderId,
+      number:inv.InvoiceNumber,fileId:inv.FileId,updatedAt:inv.UpdatedAt,orderId:o.orderId,
+      name:o.customerName,customerId:o.customerId,orderUpdatedAt:o.updatedAt},message);
+    if(link)closeModal();
+    await refreshApp();
+    toast(link?'Invoice linked to '+o.customerId:'Unlinked. Saved under Reports · Subsidy bill');
+  }
+  if(!link)return apply(state.view==='profile'?state.selected.order:state.data.orders.find(o=>o.orderId===inv.OrderId));
+  setModal(header('Link customer','Invoice #'+inv.InvoiceNumber)+`<div class="modal-body stack">
+    <div class="inset"><b>${esc(inv.CustomerName)} · ${money(inv.TotalBill)}</b>
+      <p>${esc([inv.buyerMobile,inv.buyerMachine,dateText(inv.InvoiceDate)].filter(Boolean).join(' · '))}</p></div>
+    <label>Find a booking<input type="search" id="link-search" placeholder="Name, ID, phone, village or reference"></label>
+    <p>Only Voucher Yes bookings without an invoice, plate or S/N can be linked.</p>
+    <div id="link-results"></div></div>`);
+  const search=$('link-search'),list=$('link-results');
+  const eligible=state.data.orders.filter(o=>o.voucher==='Yes'&&!issued(o)&&!o.plateNumber&&!o.serialNumber);
+  search.oninput=()=>{
+    const terms=search.value.toLowerCase().trim().split(/\s+/);
+    const matches=eligible.filter(o=>terms.every(t=>Object.values(o).join(' ').toLowerCase().includes(t)));
+    list.innerHTML=matches.map(o=>`<button type="button" class="item"><span><b>${esc(o.customerName)} · ${esc(o.customerId)}</b>
+      <small>${esc([o.mobile,o.machine,o.address,amount(o.totalBill)].filter(Boolean).join(' · '))}</small></span>${icon('chevron_right')}</button>`).join('')||
+      '<p class="empty">No matching eligible bookings. To create a customer, open View Invoice → Add customer.</p>';
+    list.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>apply(matches[i]));
+  };
+  search.oninput();
+  search.focus();
 }
 function deleteInvoiceButton(x){
   return `<button class="link negative" data-order="${esc(x.OrderId)}" data-customer="${esc(x.CustomerId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">Delete invoice</button>`;
@@ -1380,7 +1424,7 @@ function renderRegistriesView() {
       ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
-    </button>${invoice?deleteInvoiceButton(x):plate&&x.Status==='Assigned'?`<div class="plate-actions">
+    </button>${invoice?invoiceActions(x):plate&&x.Status==='Assigned'?`<div class="plate-actions">
       <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">Change</button>
       <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">Delete</button></div>`:''}</div>`;
   }).join('');

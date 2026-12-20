@@ -15,8 +15,8 @@ test('plate deletion requires the app password, while editing still uses confirm
   fake('../lib/pool',()=>({}));
   fake('../lib/code',{ensureSchema:async()=>{},execute:async(_,name,args)=>calls.push({name,args})});
   const rpc=require('../api/rpc');
-  async function send(action,actionPassword,confirmed=true){
-    const body={name:'changePlate',args:[{numberId:'test',action}],confirmed,actionPassword};
+  async function send(action,actionPassword,confirmed=true,name='changePlate'){
+    const body={name,args:[{numberId:'test',action}],confirmed,actionPassword};
     let response;
     await rpc({method:'POST',headers:{cookie:'auth='+token()},body},
       {setHeader(){},status(){return this;},json(value){response=value;}});
@@ -28,4 +28,9 @@ test('plate deletion requires the app password, while editing still uses confirm
   assert.equal((await send('delete',process.env.APP_PASSWORD)).ok,true);
   assert.equal((await send('change')).ok,true);
   assert.equal(calls.length,2);
+  for(const [name,action] of [['changeInvoiceLink','link'],['changeInvoiceLink','unlink'],['attachInvoiceCustomer','create']]){
+    for(const password of [undefined,'','wrong'])assert.equal((await send(action,password,true,name)).ok,false);
+    assert.equal((await send(action,process.env.APP_PASSWORD,true,name)).ok,true);
+  }
+  assert.equal(calls.length,5);
 });

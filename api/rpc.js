@@ -18,7 +18,7 @@ module.exports = async (req, res) => {
     const editing=name==='saveBooking'&&!!params[0]?.orderId;
     if(typeof name!=='string'||name==='setupDatabase')throw new Error('Unavailable');
     const deletingPlate=name==='changePlate'&&params[0]?.action==='delete';
-    if(deletingPlate||['unlockBooking','deleteCustomer','deleteInvoice'].includes(name)){
+    if(deletingPlate||['changeInvoiceLink','attachInvoiceCustomer','unlockBooking','deleteCustomer','deleteInvoice'].includes(name)){
       if(actionPassword!==secret())throw new Error('Incorrect app password.');
       if(name==='unlockBooking'){
         const expires=Date.now()+7200000;
