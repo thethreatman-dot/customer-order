@@ -331,6 +331,33 @@ function renderProfile() {
       </div>
     </div>`);
 }
+function historyDate(value){
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?value:date.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Kolkata'})+' IST';
+}
+function openHistory(index){
+  const entry=state.selected.audit[index];
+  const {rows,created,deleted}=historyDetails(entry,state.selected.audit.slice(index+1));
+  const single=created||deleted;
+  const render=row=>`<div class="history-field">
+    <b>${esc(row.label)}</b>
+    ${created?'':`<span>${esc(row.before)}</span>`}
+    ${deleted?'':`<span class="${row.changed?'positive':''}">${esc(row.after)}</span>`}
+  </div>`;
+  const section=(title,items)=>items.length?`<section class="card history-values ${single?'single':''}">
+    <h3>${title}</h3><div class="history-head">
+    ${created?'':'<small>Before</small>'}${deleted?'':'<small>After</small>'}</div>
+    ${items.map(render).join('')}</section>`:'';
+  const content=single?section(created?'Saved details':'Deleted details',rows):
+    section('Changes',rows.filter(r=>r.changed))+
+    section('Partial records',rows.filter(r=>r.missing))+
+    section('Unchanged details',rows.filter(r=>!r.changed&&!r.missing));
+  setModal(header(entry.Action,historyDate(entry.CreatedAt))+`<div class="modal-body stack">
+    <p>${esc(state.selected.order.customerId)} · ${esc(state.selected.order.customerName)}</p>
+    ${content||'<p>No field details were recorded for this action.</p>'}
+    ${rows.some(r=>r.missing)?'<small>Not recorded means this log lacks the value. Previous log shows the last entry for reference. Empty means the field was blank.</small>':''}
+    </div><footer class="form-actions"><button class="btn btn-primary" onclick="closeModal()">Close</button></footer>`,'grouped');
+}
 function profilePanel(d,tel) {
   const o=d.order,c=d.customer,id=esc(o.orderId);
   const panel=(title,action,body)=>`<section class="panel card"><header class="row"><h3>${title}</h3>${action}</header>${body}</section>`;
@@ -346,7 +373,7 @@ function profilePanel(d,tel) {
     if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
     return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
   }
-  if(state.detailTab==='audit') return panel('History','',(d.audit || []).map(a=>`<div class="item">${icon('history')}<span>${esc(a.Action)}<small>${esc(a.CreatedAt)}</small></span></div>`).join('') || '<div class="empty">No history yet.</div>');
+  if(state.detailTab==='audit') return panel('History','',(d.audit || []).map((a,i)=>`<button class="item" onclick="openHistory(${i})">${icon('history')}<span>${esc(a.Action)}<small>${esc(historyDate(a.CreatedAt))}</small></span>${icon('chevron_right')}</button>`).join('') || '<div class="empty">No history yet.</div>');
   const entries=[
     ['call','Mobile Number',c.Mobile,`<a href="tel:${tel}" class="call">Call</a>`],
     ['event','Expected Delivery',dateText(o.expectedDeliveryDate)],

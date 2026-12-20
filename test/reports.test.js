@@ -21,3 +21,23 @@ test('Orders invoice status includes all voucher Yes orders, even delivered and 
   assert.deepEqual(voucherOrders(rows,true),rows.slice(2,4));
   assert.equal(voucherOrders(rows,false).length,9);
 });
+
+const {historyDetails}=require('../public/reports');
+test('legacy payment details compare amounts without inventing missing values',()=>{
+  const entry={Action:'Edited payment',EntityType:'Payment',EntityId:'p',
+    BeforeJson:JSON.stringify({TotalAmount:'500',Note:'cash'}),
+    AfterJson:JSON.stringify({lines:[{mode:'UPI',amount:900,upiAccount:'Shop'}],note:'',password:'private'})};
+  const {rows}=historyDetails(entry);
+  assert.equal(rows.find(r=>r.label==='Payment total').changed,true);
+  assert.equal(rows.find(r=>r.label==='Payment breakdown').before,'Not recorded');
+  assert.equal(rows.find(r=>r.label==='Payment note').after,'Empty');
+  assert.ok(!JSON.stringify(rows).includes('private'));
+  const earlier=[{...entry,AfterJson:JSON.stringify({lines:[{mode:'Cash',amount:500}]})}];
+  assert.match(historyDetails(entry,earlier).rows.find(r=>r.label==='Payment breakdown').before,/Cash.*previous log/);
+});
+test('history preserves removals and displays short plates',()=>{
+  const {rows}=historyDetails({Action:'Removed plate and S/N',BeforeJson:'{"PlateNumber":"GJ/08552/0193/2026/000123","SerialNumber":"123"}',AfterJson:'{"PlateNumber":"","SerialNumber":""}'});
+  assert.deepEqual(rows.map(r=>r.before),['GJ/08552/0193/2026/0123','0123']);
+  assert.ok(rows.every(r=>r.changed&&r.after==='Empty'));
+  assert.deepEqual(historyDetails({BeforeJson:'invalid'}).rows,[]);
+});
