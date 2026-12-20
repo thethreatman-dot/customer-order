@@ -734,11 +734,11 @@ function invoiceWarning(o){
   return `<p class="inset">${invoiceRequired('mobile')?'Edit Booking and enter a 10-digit mobile number before issuing.':'Missing or incomplete mobile number. This invoice will leave it blank. Edit Booking to include it.'}</p>`;
 }
 function invoiceControls(form,normal=false){
-  const names=['invoiceNumber','invoiceDate','plateNumber','serialNumber','customerName','address','mobile','pinCode','machine','accountNumber','ifsc','accountHolder','bankAndBranch','totalBill'];
+  const names=['invoiceNumber','invoiceDate','plateNumber','serialNumber','customerName','address','customerGstin','mobile','pinCode','machine','accountNumber','ifsc','accountHolder','bankAndBranch','totalBill'];
   for(const name of names){
     const el=form.elements[name];
     if(!el)continue;
-    const show=fieldOn(name==='totalBill'?'rate':name,normal)&&!(normal&&['totalBill','machine','plateNumber','serialNumber'].includes(name));
+    const show=(normal||name!=='customerGstin')&&fieldOn(name==='totalBill'?'rate':name,normal)&&!(normal&&['totalBill','machine','plateNumber','serialNumber'].includes(name));
     el.disabled=el.closest('label').hidden=!show;
     el.required=show&&!el.readOnly&&invoiceRequired(name==='totalBill'?'rate':name,normal);
     const label=el.closest('label').firstChild;
@@ -1151,6 +1151,7 @@ async function openQuickInvoiceModal(){
       ${input('PIN code *','pinCode','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits"')}</div>
       <div id="locations"></div>
       ${noteBox('address','','Village, taluka and district')}
+      ${input('Customer GSTIN','customerGstin','','autocomplete="off" autocapitalize="characters" maxlength="15" pattern="[A-Za-z0-9]{15}" placeholder="15-character GSTIN" oninput="this.value=this.value.toUpperCase()"')}
       <label>Machine *<input name="machine" required list="invoice-machines" placeholder="Select or type machine">
         <datalist id="invoice-machines">${s.machines.map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist></label>
     `)}
