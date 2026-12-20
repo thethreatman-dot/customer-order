@@ -815,10 +815,18 @@ async function openDelivery(orderId) {
     toast(editing?'Delivery updated':'Delivered!');
   };
 }
-function invoiceActions(x){
-  if(!x.InvoiceId||x.Source==='Normal bill')return deleteInvoiceButton(x);
-  return `<div class="plate-actions invoice-links"><button class="link" data-id="${esc(x.InvoiceId)}"
-    onclick="manageInvoiceLink(this)">${x.CustomerId?'Unlink':'Link customer'}</button>${deleteInvoiceButton(x)}</div>`;
+function invoiceActions(x,report=false){
+  const link=x.InvoiceId&&x.Source!=='Normal bill'?`<button class="link" data-id="${esc(x.InvoiceId)}"
+    onclick="manageInvoiceLink(this)">${report?icon(x.CustomerId?'link_off':'link'):''}${x.CustomerId?'Unlink':'Link customer'}</button>`:'';
+  const buttons=link+deleteInvoiceButton(x,report);
+  if(!report)return link?`<div class="plate-actions invoice-links">${buttons}</div>`:buttons;
+  return reportMenu('invoice '+x.InvoiceNumber,buttons);
+}
+function reportMenu(label,buttons){
+  return `<details class="menu">
+    <summary aria-label="Actions for ${esc(label)}">${icon('more_vert')}</summary>
+    <div class="popover">${buttons}</div>
+  </details>`;
 }
 async function manageInvoiceLink(button){
   const inv=state.view==='profile'?state.selected.invoice:state.registries.invoices.find(x=>x.InvoiceId===button.dataset.id);
@@ -851,14 +859,14 @@ async function manageInvoiceLink(button){
     const matches=eligible.filter(o=>terms.every(t=>Object.values(o).join(' ').toLowerCase().includes(t)));
     list.innerHTML=matches.map(o=>`<button type="button" class="item"><span><b>${esc(o.customerName)} · ${esc(o.customerId)}</b>
       <small>${esc([o.mobile,o.machine,o.address,amount(o.totalBill)].filter(Boolean).join(' · '))}</small></span>${icon('chevron_right')}</button>`).join('')||
-      '<p class="empty">No matching eligible bookings. To create a customer, open View Invoice → Add customer.</p>';
+      '<p class="empty">No matching eligible bookings. To create a customer, tap the invoice, then choose Add customer.</p>';
     list.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>apply(matches[i]));
   };
   search.oninput();
   search.focus();
 }
-function deleteInvoiceButton(x){
-  return `<button class="link negative" data-order="${esc(x.OrderId)}" data-customer="${esc(x.CustomerId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">Delete invoice</button>`;
+function deleteInvoiceButton(x,report=false){
+  return `<button class="link negative" data-order="${esc(x.OrderId)}" data-customer="${esc(x.CustomerId)}" data-id="${esc(x.InvoiceId)}" data-number="${esc(x.InvoiceNumber)}" onclick="removeInvoice(this)">${report?icon('delete'):''}Delete invoice</button>`;
 }
 async function removeInvoice(button){
   const {order,id,number,customer}=button.dataset;
@@ -1421,12 +1429,12 @@ function renderRegistriesView() {
     return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(x.OrderId)}')">
       ${icon(invoice?'receipt_long':'tag')}
       <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.type)}${x.CustomerId?' · '+esc(x.CustomerId):''} · ${esc(x.CustomerName)}</small></span>
-      ${invoice ? '<span class="link">View Invoice</span>' : plate && x.Status === 'Assigned' ?
+      ${invoice ? '' : plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
-    </button>${invoice?invoiceActions(x):plate&&x.Status==='Assigned'?`<div class="plate-actions">
-      <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">Change</button>
-      <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">Delete</button></div>`:''}</div>`;
+    </button>${invoice?invoiceActions(x,true):plate&&x.Status==='Assigned'?reportMenu('plate '+x.PlateNumber,`
+      <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">${icon('edit')}Change</button>
+      <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">${icon('delete')}Delete</button>`):''}</div>`;
   }).join('');
   setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
     <label class="report-select">View
@@ -1434,7 +1442,7 @@ function renderRegistriesView() {
         ${['All types','Sort by type',...visible.categories].map(v=>`<option ${view===v?'selected':''}>${v}</option>`).join('')}
       </select></label>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
-    <section class="card panel registry"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
+    <section class="card panel registry${state.regTab!=='serial'?' registry-menus':''}"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
     ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
     ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
 }
