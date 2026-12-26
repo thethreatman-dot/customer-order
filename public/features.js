@@ -12,7 +12,7 @@ function loadScript(src){
 }
 
 function confirmAction(name,password=false,message=""){
-  const titles={linkInvoice:'Link invoice',unlinkInvoice:'Unlink invoice',unlockBooking:"Edit customer details",deleteInvoice:"Delete invoice",changePlate:"Update plate and S/N",getBackup:"Download all customers",issueStandalone:'Issue invoice',attachInvoiceCustomer:'Create customer',saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
+  const titles={assignPlate:'Assign plate',unlinkPlate:'Unlink plate',importInvoice:'Link uploaded invoice',linkInvoice:'Link invoice',unlinkInvoice:'Unlink invoice',unlockBooking:"Edit customer details",deleteInvoice:"Delete invoice",changePlate:"Update plate and S/N",getBackup:"Download all customers",issueStandalone:'Issue invoice',attachInvoiceCustomer:'Create customer',saveBooking:'Save booking',savePayment:'Add payment',updatePayment:'Edit payment',generateInvoice:'Issue invoice',saveDelivery:'Save delivery',saveSettings:'Save settings',importOrders:'Import orders',uploadDocument:'Upload document',exportPlateBatch:'Export plate numbers'};
   return new Promise((resolve,reject)=>{
     const d=document.createElement('dialog');
     d.setAttribute('aria-label','Confirm action');

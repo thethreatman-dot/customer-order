@@ -61,6 +61,7 @@ async function run(name, ...args) {
   const editing=name==='saveBooking'&&args[0].orderId;
   let actionPassword;
   if(name==='deleteCustomer')actionPassword=args.splice(1,1)[0];
+  else if(['assignPlate','unlinkPlate','importInvoice'].includes(name))actionPassword=await confirmAction(name,true,args.pop());
   else if(name==='changeInvoiceLink')actionPassword=await confirmAction(args[0].action+'Invoice',true,args.pop());
   else if(name==='attachInvoiceCustomer')actionPassword=await confirmAction(name,true,'Create this customer and link the saved subsidy invoice?');
   else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Any plate and S/N will be released. '+(args[3]?'Payments and delivery details stay.':'The standalone buyer and bill details will also be removed.'));
@@ -186,7 +187,7 @@ document.addEventListener('keydown',e=>{
 });
 function orderCard(o, open=false) {
   const delivered = o.status === 'Delivered', id = esc(o.orderId);
-  const missing=['dateOfVisit','mobile','address'].filter(k=>!o[k]?.trim()).map(k=>customerFields[k]);
+  const missing=incompleteFields(o);
   const date = esc(dateText(delivered ? o.deliveryDate : o.expectedDeliveryDate));
   return `<article class="card customer-row">
     ${menu(o)}
@@ -195,7 +196,7 @@ function orderCard(o, open=false) {
         <span class="row"><code class="chip">${esc(o.customerId)}</code>${editedBadge(o.edited)}${badge(o)}${icon('expand_more')}</span>
         <strong class="name" title="${esc(o.customerName)}">${esc(o.customerName)}</strong>
         <span class="machine">${esc(o.machine)}</span>
-        ${missing.length?`<span class="incomplete" title="Missing ${missing.join(', ')}">Incomplete</span>`:''}
+        ${missing.length?`<span class="incomplete">Incomplete · ${missing.join(', ')}</span>`:''}
         <span class="row compact"><span>${icon('event')} ${date}</span><b class="${o.balanceDue>0?'negative':'positive'}">Due: ${amount(o.balanceDue)}</b></span>
       </summary>
       <div class="expanded">
@@ -311,6 +312,7 @@ function renderProfile() {
       <div class="stack">
         <section class="hero"><h1>${esc(c.Name||o.customerId)}</h1><p>${esc(o.machine)}</p>
           <div class="row">${badge(o)}${tel?`<a class="call" href="tel:${tel}">${icon('call')} Call</a>`:''}</div></section>
+        ${incompleteFields(o).length?`<div class="incomplete">Incomplete · Missing ${incompleteFields(o).join(', ')}</div>`:''}
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
@@ -369,7 +371,7 @@ function profilePanel(d,tel) {
         ${p.Note ? `<small>${esc(p.Note)}</small>`:''}</span><b class="positive">${money(p.TotalAmount)}</b>${icon('chevron_right')}</button>`).join('') || '<div class="empty">No payments yet.</div>');
   }
   if(state.detailTab==='documents') {
-    const upload=`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
+    const upload=(!issued(o)&&o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload invoice PDF</button>':'')+`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
     if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
     return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
   }
@@ -380,9 +382,13 @@ function profilePanel(d,tel) {
     ['local_shipping','Actual Delivery Date',o.deliveryDate?dateText(o.deliveryDate):'Not delivered yet'],
     ['confirmation_number','Voucher Applied',o.voucher],
     ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
-    ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:''],
+    ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:
+      o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload PDF</button>':''],
+    ...(d.invoice?.InvoiceDate?[['event','Invoice date',dateText(d.invoice.InvoiceDate)]]:[]),
     ...(issued(o)?[['receipt_long','Invoice actions','Manage invoice',invoiceActions(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber,CustomerId:o.customerId})]]:[]),
-    ['tag','Plate No.',o.plateNumber || 'Not Issued'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
+    ['tag','Plate No.',o.plateNumber || 'Not Issued',issued(o)?'':o.plateNumber?
+      `<button class="link" onclick="unlinkCustomerPlate('${id}')">Unlink</button>`:
+      '<button class="link" onclick="plateForm(state.selected.order)">Add plate no.</button>'],['tag','Serial No.',o.serialNumber || 'Not Issued'],
     ['event','Date of Visit',dateText(o.dateOfVisit)],['person','Reference',c.Reference],
     ['notes','Remarks',o.remarks],['notes','Delivery Remarks',o.deliveryRemarks]
   ];
@@ -765,10 +771,11 @@ function invoiceControls(form,normal=false){
 }
 function numberFields(o,invoice=false){
   const s=state.data.suggestions,locked=issued(o),p=state.data.settings.plateOptions;
-  const custom=!locked&&p.mode==='custom';
-  const plate=locked?o.plateNumber:s.plateNumber;
-  const serial=locked?o.serialNumber:custom?'':s.serialNumber;
-  const serialInput=input('Serial No. *','serialNumber',serial,locked?'readonly':'required');
+  const plateLocked=locked||!!o.plateNumber;
+  const custom=!plateLocked&&p.mode==='custom';
+  const plate=plateLocked?o.plateNumber:s.plateNumber;
+  const serial=plateLocked?o.serialNumber:custom?'':s.serialNumber;
+  const serialInput=input('Serial No. *','serialNumber',serial,plateLocked?'readonly':'required');
   return `<div class="pair">
     ${input('Invoice No. *','invoiceNumber',locked?o.invoiceNumber:s.invoiceNumber,locked||state.data.settings.raw.InvoiceMode!=='custom'?'readonly':'required maxlength="32" placeholder="Enter unique number"')}
     ${invoice?input('Invoice Date *','invoiceDate',o.deliveryDate||today(),'required','date'):serialInput}
@@ -780,7 +787,7 @@ function numberFields(o,invoice=false){
     ${invoice?serialInput:''}`;
 }
 function allocationBlocked(o){
-  if(!invoiceRequired('plateNumber')||issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
+  if(o.plateNumber||!invoiceRequired('plateNumber')||issued(o)||o.voucher!=='Yes'||state.data.settings.plateOptions.mode==='custom'||state.data.suggestions.plateNumber)return false;
   setModal(header('No available plates',o.customerId)+`<div class="modal-body"><p>Add available numbers or switch allocation mode in Settings.</p></div>
     <footer class="form-actions"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
     <button class="btn btn-primary" onclick="closeModal();showView('settings')">Plate settings</button></footer>`);
@@ -823,7 +830,7 @@ async function openDelivery(orderId) {
     </form>`,'grouped wide');
   const form=$('delivery-form'),h=$('handover'),box=$('handover-fields');
   h.onchange=()=>{
-    if(h.checked&&invoiceRequired('plateNumber')&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
+    if(h.checked&&!o.plateNumber&&invoiceRequired('plateNumber')&&!issued(o)&&state.data.settings.plateOptions.mode!=='custom'&&!state.data.suggestions.plateNumber){
       toast('No plates available. Update plate settings first.',true);h.checked=false;
     }
     box.disabled=box.hidden=!h.checked;
@@ -1444,23 +1451,29 @@ function renderRegistriesView() {
   const exported = new Set(r.exportedPlateNumbers);
   const downloaded = x => exported.has(x.NumberId);
   const view=state.reportView||'All types',visible=reportView(r,view);
-  const pending = visible.plate.filter(x => x.Status === 'Assigned' && !downloaded(x)).length;
+  const pending = visible.plate.filter(x => x.type!=='Unlinked' && x.Status === 'Assigned' && !downloaded(x)).length;
   const tabs = {
     plate:['Plate No.', visible.plate, 'PlateNumber'],
     serial:['S/N', visible.serial, 'SerialNumber'],
     inv:['Invoices', visible.inv, 'InvoiceNumber']
   };
   const [title,records,key] = tabs[state.regTab];
+  const byOrder=new Map(r.invoices.map(x=>[x.OrderId,x]));
   const rows=records.map(x=>{
     const invoice=state.regTab==='inv', plate=state.regTab==='plate';
-    const action=invoice||!x.CustomerId?'printInvoice':'openOrder';
-    return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(x.OrderId)}')">
+    const linked=byOrder.get(x.OrderId);
+    const free=x.type==='Unlinked';
+    const action=free?'choosePlateCustomer':invoice||!x.CustomerId?'printInvoice':'openOrder';
+    const target=free?r.plateNumbers.find(p=>p.OrderId===x.OrderId)?.NumberId:x.OrderId;
+    return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(target)}')">
       ${icon(invoice?'receipt_long':'tag')}
-      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.type)}${x.CustomerId?' · '+esc(x.CustomerId):''} · ${esc(x.CustomerName)}</small></span>
-      ${invoice ? '' : plate && x.Status === 'Assigned' ?
+      <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.type)}${x.CustomerId?' · '+esc(x.CustomerId):''}${x.CustomerName?' · '+esc(x.CustomerName):''}</small></span>
+      ${invoice ? '' : free?'<small class="positive">Link customer</small>':plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
-    </button>${invoice?invoiceActions(x,true):plate&&x.Status==='Assigned'?reportMenu('plate '+x.PlateNumber,`
+    </button>${invoice?invoiceActions(x,true):plate&&x.Status==='Assigned'&&linked?.Source!=='Uploaded PDF'?reportMenu('plate '+x.PlateNumber,`
+      ${free?`<button onclick="choosePlateCustomer('${esc(x.NumberId)}')">${icon('person')}Link customer</button>`:
+        !linked?`<button onclick="unlinkCustomerPlate('${esc(x.OrderId)}')">${icon('person')}Unlink plate</button>`:''}
       <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">${icon('edit')}Change</button>
       <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">${icon('delete')}Delete</button>`):''}</div>`;
   }).join('');
@@ -1470,6 +1483,8 @@ function renderRegistriesView() {
         ${['All types','Sort by type',...visible.categories].map(v=>`<option ${view===v?'selected':''}>${v}</option>`).join('')}
       </select></label>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
+    ${state.regTab==='plate'?`<button class="btn btn-secondary" onclick="choosePlateCustomer()">${icon('add')}Add plate no.</button>`:
+      state.regTab==='inv'?`<button class="btn btn-secondary" onclick="chooseInvoiceUpload()">${icon('upload_file')}Upload invoice PDF</button>`:''}
     <section class="card panel registry${state.regTab!=='serial'?' registry-menus':''}"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
     ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
     ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
@@ -1478,7 +1493,7 @@ async function downloadPlateBatch(button) {
   const {exportedPlateNumbers}=state.registries;
   const plateNumbers=reportView(state.registries,state.reportView).plate;
   const exported = new Set(exportedPlateNumbers);
-  const ids = plateNumbers.filter(x => x.Status === 'Assigned' && !exported.has(x.NumberId)).map(x => x.NumberId);
+  const ids = plateNumbers.filter(x => x.type!=='Unlinked' && x.Status === 'Assigned' && !exported.has(x.NumberId)).map(x => x.NumberId);
   if (!ids.length) return;
   try {
     button.disabled = true;

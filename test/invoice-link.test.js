@@ -1,9 +1,12 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const code=require('../lib/code');
+
 const sqlite=process.getBuiltinModule?.('node:sqlite');
-test('subsidy link and unlink preserve the original invoice and booking', {skip:!sqlite}, async t=>{
+async function fixture(t){
+// Each in-memory database needs a fresh schema initialization promise.
+delete require.cache[require.resolve('../lib/code')];
+const code=require('../lib/code');
 const {DatabaseSync}=sqlite;
 const database = new DatabaseSync(':memory:');
 
@@ -45,6 +48,10 @@ const run=(name,...args)=>code.execute(pool,name,args);
 await code.ensureSchema(pool);
 const settings=await run('saveSettings',{AccountHolder:'Example',BankAndBranch:'Branch',AccountNumber:'123456',IFSC:'TEST000001',PlateMode:'custom',InvoiceMode:'custom'});
 const buyer={customerName:'Original',machine:'Potato Digger SA-53',mobile:'9999999999',address:'Idar',pinCode:'383440',voucher:'Yes',dateOfVisit:'2026-12-15',expectedDeliveryDate:'2026-12-17',invoiceDate:'2026-12-16'};
+return {settings,run,buyer,query};
+}
+test('subsidy link and unlink preserve the original invoice and booking', {skip:!sqlite}, async t=>{
+const {settings,run,buyer}=await fixture(t);
 const invoice=await run('issueStandalone',{...buyer,billType:'subsidy',invoiceNumber:'476',plateNumber:'345',serialNumber:'0345',cgst:settings.cgst,sgst:settings.sgst,totalBill:settings.defaultTotalBill,hsn:settings.hsn});
 const {order:o}=await run('saveBooking',{...buyer,customerName:'Booking',advanceLines:[{mode:'Cash',amount:1000}]});
 const {order:no}=await run('saveBooking',{...buyer,voucher:'No',mobile:'9999999998'});
@@ -111,4 +118,48 @@ assert.equal(field('Edited delivery','Invoice handed over').after,'No');
 assert.equal(field('Edited delivery','Delivery notes').before,'First');
 assert.equal(field('Unlinked','Customer ID').after,'Empty');
 assert.equal(field('Linked','Customer ID').after,o.customerId);
+});
+
+test('manual reservations survive unlink, reassignment, delivery and invoicing', {skip:!sqlite},async t=>{
+  const {run,buyer}=await fixture(t);
+  const a=(await run('saveBooking',buyer)).order;
+  const b=(await run('saveBooking',{...buyer,customerName:'Second'})).order;
+  const order=async o=>(await run('getOrderDetail',o.orderId)).order;
+  await run('assignPlate',{...a,plateNumber:'321'});
+  const current=await order(a);
+  assert.equal(current.serialNumber,'0321');
+  assert.equal(current.invoiceIssued,false);
+  await run('unlinkPlate',current);
+  assert.equal((await order(a)).plateNumber,'');
+  const free=(await run('getBootstrap')).freePlates[0];
+  assert.deepEqual(await run('exportPlateBatch',[free.NumberId]),[]);
+  await assert.rejects(run('assignPlate',{...b,plateNumber:'0321'}),/already/);
+  await run('assignPlate',{...b,from:free.OrderId,numberId:free.NumberId});
+  assert.equal((await run('getBootstrap')).freePlates.length,0);
+  await run('saveDelivery',{orderId:b.orderId,handover:false,deliveryDate:'2026-12-18'});
+  assert.equal((await order(b)).plateNumber,current.plateNumber);
+  const d=await run('generateInvoice',b.orderId,{invoiceNumber:'480',invoiceDate:buyer.invoiceDate});
+  assert.equal(d.order.serialNumber,'0321');
+  assert.equal((await run('getRegistries')).plateNumbers[0].NumberId,free.NumberId);
+  await assert.rejects(run('unlinkPlate',d.order),/invoice/);
+});
+test('original PDF is preserved, duplicate and mismatched imports roll back', {skip:!sqlite},async t=>{
+  const {run,buyer,query}=await fixture(t);
+  const doc=await require('pdf-lib').PDFDocument.create();doc.addPage();
+  const base64=Buffer.from(await doc.save()).toString('base64');
+  const a=(await run('saveBooking',buyer)).order;
+  await run('assignPlate',{...a,plateNumber:'123'});
+  const current=(await run('getOrderDetail',a.orderId)).order;
+  const p={...current,invoiceNumber:'99',invoiceDate:buyer.invoiceDate,total:current.totalBill,base64};
+  await assert.rejects(run('importInvoice',{...p,total:p.total+1}),/total/);
+  await assert.rejects(run('importInvoice',{...p,plateNumber:'555'}),/assigned/);
+  assert.equal((await run('getRegistries')).invoices.length,0);
+  const d=await run('importInvoice',p);
+  assert.equal(d.order.totalBill,current.totalBill);
+  assert.equal(d.order.invoiceNumber,'99');
+  assert.equal(d.documents[0].FileId,d.invoice.FileId);
+  assert.equal(query('select data from "Files" where id=$1',[d.invoice.FileId]).rows[0].data.toString('base64'),base64);
+  const b=(await run('saveBooking',{...buyer,customerName:'Second'})).order;
+  await assert.rejects(run('importInvoice',{...p,...b,invoiceNumber:'099'}),/unique/);
+  await assert.rejects(run('changePlate',{numberId:(await run('getRegistries')).plateNumbers[0].NumberId,action:'delete'}),/original/);
 });

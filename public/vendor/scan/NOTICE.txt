@@ -1,0 +1,7 @@
+Browser PDF reading and OCR, distributed under the Apache License 2.0.
+Bundled from npm packages
+pdfjs-dist 4.10.38 (Mozilla PDF.js)
+tesseract.js 6.0.1
+tesseract.js-core 6.0.0
+@tesseract.js-data/eng 1.0.0 (4.0.0_best_int/eng.traineddata.gz)
+See accompanying license files.

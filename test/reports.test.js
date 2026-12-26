@@ -41,3 +41,46 @@ test('history preserves removals and displays short plates',()=>{
   assert.ok(rows.every(r=>r.changed&&r.after==='Empty'));
   assert.deepEqual(historyDetails({BeforeJson:'invalid'}).rows,[]);
 });
+
+test('missing dates, mobile and address are always identified independently',()=>{
+  const {incompleteFields}=require('../public/reports');
+  const full={dateOfVisit:'2026-12-01',expectedDeliveryDate:'2026-12-15',mobile:'9999999999',address:'Idar'};
+  assert.deepEqual(incompleteFields(full),[]);
+  assert.deepEqual(incompleteFields({...full,dateOfVisit:'',expectedDeliveryDate:' '}),['Visit date','Expected delivery']);
+  assert.deepEqual(incompleteFields({...full,mobile:'',address:'—'}),['Mobile','Address']);
+});
+test('extract digital and scanned subsidy numbers, dates and totals',()=>{
+  const {extractInvoice}=require('../public/invoice-scan');
+  for(const date of ['16 Dec 2026','16-12-26','2026/12/16']){
+    const parsed=extractInvoice('Invoice date | '+date+'\nInvoice No. 470\nS/N : 0123\nUCC GJ / 08552/0193/2026/0123\nSub Total 149000\nTOTAL 1,56,450.00');
+    assert.deepEqual(parsed,{invoiceNumber:'470',invoiceDate:'2026-12-16',serialNumber:'0123',plateNumber:'GJ/08552/0193/2026/0123',total:'156450.00'});
+  }
+});
+
+test('manual entry ignores a late scan and rejects a different total',async()=>{
+  const el={},noop=()=>{},get=id=>el[id]??={value:'',focus:noop,setCustomValidity:noop,refreshNumber:noop};
+  let finish;
+  const form=get('pdf-import'),submit={};
+  form.isConnected=true;
+  form.querySelector=()=>submit;
+  form.elements=new Proxy({},{get:(_,key)=>get(key)});
+  get('pdf').files=[{size:12000}];
+  const ctx={$:get,modal:{addEventListener:noop},AbortController,watchNumber:noop,
+    header:noop,esc:noop,input:noop,actions:noop,invoiceRequired:noop,money:String,
+    issued:()=>false,setModal:noop,readInvoicePDF:()=>new Promise(resolve=>{finish=resolve;})};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../public/assignments.js'),'utf8'),ctx);
+  ctx.invoiceUpload({voucher:'Yes',totalBill:150});
+  const pending=get('pdf').onchange();
+  get('skip-read').onclick();
+  get('invoiceNumber').value='473';
+  finish({invoiceNumber:'999',total:'150'});
+  await pending;
+  assert.equal(get('invoiceNumber').value,'473');
+  assert.equal(get('read-fields').disabled,false);
+  get('total').value='149';
+  get('total').oninput();
+  assert.equal(submit.disabled,true);
+  get('total').value='150';
+  get('total').oninput();
+  assert.equal(submit.disabled,false);
+});

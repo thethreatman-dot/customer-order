@@ -28,9 +28,9 @@ test('plate deletion requires the app password, while editing still uses confirm
   assert.equal((await send('delete',process.env.APP_PASSWORD)).ok,true);
   assert.equal((await send('change')).ok,true);
   assert.equal(calls.length,2);
-  for(const [name,action] of [['changeInvoiceLink','link'],['changeInvoiceLink','unlink'],['attachInvoiceCustomer','create']]){
+  for(const [name,action] of [['changeInvoiceLink','link'],['changeInvoiceLink','unlink'],['attachInvoiceCustomer','create'],['assignPlate','link'],['unlinkPlate','unlink'],['importInvoice','upload']]){
     for(const password of [undefined,'','wrong'])assert.equal((await send(action,password,true,name)).ok,false);
     assert.equal((await send(action,process.env.APP_PASSWORD,true,name)).ok,true);
   }
-  assert.equal(calls.length,5);
+  assert.equal(calls.length,8);
 });

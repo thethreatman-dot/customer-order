@@ -1,9 +1,9 @@
 'use strict';
 function reportView(data,view){
   const types=new Map(data.invoices.map(x=>[x.OrderId,x.CustomerId?'Added customer':x.Source==='Normal bill'?'Normal bill':'Subsidy bill']));
-  const categories=['Added customer','Subsidy bill','Normal bill'];
+  const categories=['Added customer','Subsidy bill','Normal bill','Unlinked'];
   function select(rows){
-    const tagged=rows.map(x=>({...x,type:x.CustomerId?'Added customer':types.get(x.OrderId)||'Subsidy bill'}));
+    const tagged=rows.map(x=>({...x,type:x.CustomerId?'Added customer':types.get(x.OrderId)||'Unlinked'}));
     if(view==='Sort by type')return tagged.sort((a,b)=>categories.indexOf(a.type)-categories.indexOf(b.type));
     if(categories.includes(view))return tagged.filter(x=>x.type===view);
     return tagged;
@@ -87,7 +87,7 @@ function historyDetails(entry,earlier=[]){
     }
   }
   const deleted=/deleted|removed order/i.test(entry.Action)&&!entry.AfterJson;
-  const created=!entry.BeforeJson&&/^(Created|Generated|Saved|Recorded)/i.test(entry.Action);
+  const created=!entry.BeforeJson&&/^(Created|Generated|Imported|Saved|Recorded)/i.test(entry.Action);
   const rows=Array.from(new Set([...before.keys(),...after.keys()]),label=>{
     const old=before.get(label),next=after.get(label);
     const previous=old===undefined?prior.get(label):undefined;
@@ -98,3 +98,15 @@ function historyDetails(entry,earlier=[]){
   return {rows,created,deleted};
 }
 if(typeof module!=='undefined')module.exports.historyDetails=historyDetails;
+
+function incompleteFields(o){
+  const missing=[];
+  for(const [key,label] of [['dateOfVisit','Visit date'],['expectedDeliveryDate','Expected delivery'],['mobile','Mobile'],['address','Address']]){
+    const value=String(o[key]??'').trim();
+    const date=key==='expectedDeliveryDate'||key==='dateOfVisit';
+    if(!value||/^(?:-|—|null|undefined|n\/a)$/i.test(value)||
+      date&&(!/^\d{4}-\d\d-\d\d$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value))missing.push(label);
+  }
+  return missing;
+}
+if(typeof module!=='undefined')module.exports.incompleteFields=incompleteFields;

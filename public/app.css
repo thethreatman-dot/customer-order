@@ -514,3 +514,9 @@ dialog [data-number-check][aria-invalid=true]{border-color:var(--danger);outline
 .history-field b {grid-column:1/-1;font-size:13px}
 .history-field span {white-space:pre-wrap;overflow-wrap:anywhere}
 .history-field .positive {font-weight:600}
+
+#assign-list {max-height:46vh;overflow:auto}
+#assign-list .item {padding-inline:4px}
+#pdf-import .plain-fields {display:grid;gap:14px}
+#invoice-preview {max-height:50vh;object-fit:contain;background:var(--soft)}
+.incomplete {white-space:normal;overflow-wrap:anywhere}
