@@ -371,7 +371,7 @@ function profilePanel(d,tel) {
         ${p.Note ? `<small>${esc(p.Note)}</small>`:''}</span><b class="positive">${money(p.TotalAmount)}</b>${icon('chevron_right')}</button>`).join('') || '<div class="empty">No payments yet.</div>');
   }
   if(state.detailTab==='documents') {
-    const upload=(!issued(o)&&o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload invoice PDF</button>':'')+`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
+    const upload=(!issued(o)&&o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload invoice</button>':'')+`<button class="btn btn-secondary btn-sm" onclick="showUpload('${id}')">${icon('upload_file')}Upload Document</button>`;
     if (!d.documents.length) return `<section class="card empty">${icon('description')}<h3>No documents uploaded</h3><p>Upload delivery photos, signed invoices, or customer ID proofs here.</p>${upload}</section>`;
     return panel('Documents',upload,d.documents.map(doc=>`<a class="item" target="_blank" rel="noopener" href="${documentLink(doc)}">${icon('description')}<span>${esc(doc.FileName)}<small>${esc(doc.Category)}</small></span>${icon('chevron_right')}</a>`).join(''));
   }
@@ -383,7 +383,7 @@ function profilePanel(d,tel) {
     ['confirmation_number','Voucher Applied',o.voucher],
     ['location_on','Address',[c.Address,c.PinCode].filter(Boolean).join(' · ')],
     ['receipt_long','Invoice No.',o.invoiceNumber || 'Not Issued',issued(o)?`<button class="link" onclick="printInvoice('${id}')">View Invoice</button>`:
-      o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload PDF</button>':''],
+      o.voucher==='Yes'?'<button class="link" onclick="invoiceUpload(state.selected.order)">Upload invoice</button>':''],
     ...(d.invoice?.InvoiceDate?[['event','Invoice date',dateText(d.invoice.InvoiceDate)]]:[]),
     ...(issued(o)?[['receipt_long','Invoice actions','Manage invoice',invoiceActions(d.invoice||{OrderId:o.orderId,InvoiceNumber:o.invoiceNumber,CustomerId:o.customerId})]]:[]),
     ['tag','Plate No.',o.plateNumber || 'Not Issued',issued(o)?'':o.plateNumber?
@@ -951,8 +951,8 @@ function confirmCustomerRemoval(o) {
     toast('Customer deleted');
   };
 }
-async function shrinkImage(file,logo=false){
-  if(file.size<=150000 && /^(image\/(jpeg|png|webp))$/.test(file.type))return file;
+async function shrinkImage(file,logo=false,forceJPEG=false){
+  if(!forceJPEG && file.size<=150000 && /^(image\/(jpeg|png|webp))$/.test(file.type))return file;
   let bmp;
   try{bmp=await createImageBitmap(file);}
   catch{throw new Error('This image cannot be read. Choose a JPEG, PNG or WebP.');}
@@ -1484,7 +1484,7 @@ function renderRegistriesView() {
       </select></label>
     <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
     ${state.regTab==='plate'?`<button class="btn btn-secondary" onclick="choosePlateCustomer()">${icon('add')}Add plate no.</button>`:
-      state.regTab==='inv'?`<button class="btn btn-secondary" onclick="chooseInvoiceUpload()">${icon('upload_file')}Upload invoice PDF</button>`:''}
+      state.regTab==='inv'?`<button class="btn btn-secondary" onclick="chooseInvoiceUpload()">${icon('upload_file')}Upload invoice</button>`:''}
     <section class="card panel registry${state.regTab!=='serial'?' registry-menus':''}"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
     ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
     ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);

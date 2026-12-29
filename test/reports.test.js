@@ -66,7 +66,7 @@ test('manual entry ignores a late scan and rejects a different total',async()=>{
   form.elements=new Proxy({},{get:(_,key)=>get(key)});
   get('pdf').files=[{size:12000}];
   const ctx={$:get,modal:{addEventListener:noop},AbortController,watchNumber:noop,
-    header:noop,esc:noop,input:noop,actions:noop,invoiceRequired:noop,money:String,
+    icon:noop,header:noop,esc:noop,input:noop,actions:noop,invoiceRequired:noop,money:String,
     issued:()=>false,setModal:noop,readInvoicePDF:()=>new Promise(resolve=>{finish=resolve;})};
   require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../public/assignments.js'),'utf8'),ctx);
   ctx.invoiceUpload({voucher:'Yes',totalBill:150});
@@ -83,4 +83,24 @@ test('manual entry ignores a late scan and rejects a different total',async()=>{
   get('total').value='150';
   get('total').oninput();
   assert.equal(submit.disabled,false);
+
+  let captured,scanned;
+  const camera=get('camera');
+  camera.click=()=>{captured=true;};
+  get('take-photo').onclick();
+  assert.equal(captured,true);
+  const photo={type:'image/jpeg',size:5000000,name:'camera.jpg'};
+  camera.files=[photo];
+  const pdf={type:'application/pdf',size:149000};
+  ctx.invoicePhotoPDF=async file=>{assert.equal(file,photo);return pdf;};
+  ctx.readInvoicePDF=async file=>{scanned=file;return {invoiceNumber:'480',total:'150'};};
+  await camera.onchange();
+  assert.equal(scanned,pdf);
+  assert.equal(get('invoiceNumber').value,'480');
+  assert.equal(get('reviewed').checked,false);
+  assert.equal(submit.disabled,false);
+  ctx.invoicePhotoPDF=async()=>{throw Error('Unreadable photo');};
+  await camera.onchange();
+  assert.equal(submit.disabled,true);
+  assert.equal(get('read-status').textContent,'Unreadable photo');
 });

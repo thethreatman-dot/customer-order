@@ -6,7 +6,7 @@ function pickBooking(title,orders,choose,allowFree=false){
   setModal(header(title)+`<div class="modal-body stack">
     <label>Find customer<input id="assign-query" type="search" placeholder="Name, ID, phone, village or reference"></label>
     ${allowFree?'<button class="btn btn-secondary" id="reserve">Keep unlinked for now</button>':''}
-    <small>${title==='Upload invoice PDF'?'Voucher Yes bookings without an invoice':'Bookings without an invoice, plate or S/N'}</small>
+    <small>${title==='Upload invoice'?'Voucher Yes bookings without an invoice':'Bookings without an invoice, plate or S/N'}</small>
     <div id="assign-list"></div></div>`);
   const q=$('assign-query'),box=$('assign-list');
   if(allowFree)$('reserve').onclick=()=>choose(null);
@@ -67,14 +67,32 @@ async function unlinkCustomerPlate(id){
 }
 async function chooseInvoiceUpload(){
   state.data=await run('getBootstrap');
-  pickBooking('Upload invoice PDF',state.data.orders.filter(o=>!issued(o)&&o.voucher==='Yes'),invoiceUpload);
+  pickBooking('Upload invoice',state.data.orders.filter(o=>!issued(o)&&o.voucher==='Yes'),invoiceUpload);
+}
+async function invoicePhotoPDF(photo){
+  // Re-encode even small photos to apply orientation and remove camera metadata.
+  const jpg=await shrinkImage(photo,false,true);
+  await loadScript('/vendor/pdf-lib.js');
+  const doc=await PDFLib.PDFDocument.create();
+  const image=await doc.embedJpg(await jpg.arrayBuffer());
+  const [w,h]=PDFLib.PageSizes.A4;
+  const page=doc.addPage(image.width>image.height?[h,w]:[w,h]);
+  const {width,height}=image.scaleToFit(page.getWidth(),page.getHeight());
+  page.drawImage(image,{width,height,x:(page.getWidth()-width)/2,y:(page.getHeight()-height)/2});
+  return new File([await doc.save()],'invoice-photo.pdf',{type:'application/pdf'});
 }
 function invoiceUpload(o){
   if(o.voucher!=='Yes'||issued(o))return toast('Use a Voucher Yes booking without an invoice.',true);
-  setModal(header('Upload invoice PDF',o.customerId+' · '+o.customerName)+`<form id="pdf-import"><div class="modal-body stack">
+  setModal(header('Upload invoice',o.customerId+' · '+o.customerName)+`<form id="pdf-import"><div class="modal-body stack">
     <div class="inset">${esc(o.machine)} · Booking total ${money(o.totalBill)}
     ${o.plateNumber?`<small>Assigned ${esc(o.plateNumber)} · S/N ${esc(o.serialNumber)}</small>`:''}</div>
-    <label>Subsidy invoice · PDF up to 3 MB<input type="file" required accept="application/pdf,.pdf" name="pdf"></label>
+    <div class="pair">
+      <button type="button" class="btn btn-secondary" id="take-photo">${icon('photo_camera')}Take photo</button>
+      <button type="button" class="btn btn-secondary" id="pick-invoice">${icon('upload_file')}Choose file</button>
+    </div>
+    <input hidden type="file" accept="image/*" capture="environment" name="camera">
+    <input hidden type="file" accept="application/pdf,.pdf,image/*" name="pdf">
+    <small id="invoice-file">PDF up to 3 MB or one photo. Photos are compressed to 150 KB or less and saved as a PDF.</small>
     <small id="read-status" role="status">Scan or digital PDF. Reading happens on this device.</small>
     <button type="button" class="btn" id="skip-read" hidden>Enter manually</button>
     <canvas hidden id="invoice-preview" style="width:100%;height:auto;border-radius:8px"></canvas>
@@ -92,7 +110,7 @@ function invoiceUpload(o){
   const form=$('pdf-import'),f=form.elements,preview=$('invoice-preview'),status=$('read-status'),fields=$('read-fields');
   const submit=form.querySelector('.btn-primary'),note=$('import-plate-note'),match=$('total-match');
   submit.disabled=true;
-  let controller;
+  let controller,selectedFile;
   modal.addEventListener('close',()=>controller?.abort(),{once:true});
   function verify(){
     const same=Number(f.total.value)===Number(o.totalBill);
@@ -125,13 +143,35 @@ function invoiceUpload(o){
     reveal({});
     f.invoiceNumber.focus();
   };
-  f.pdf.onchange=async()=>{
+  $('take-photo').onclick=()=>f.camera.click();
+  $('pick-invoice').onclick=()=>f.pdf.click();
+  f.camera.onchange=()=>prepare(f.camera);
+  f.pdf.onchange=()=>prepare(f.pdf);
+  async function prepare(input){
+    const source=input.files[0];
+    if(!source)return;
+    input.value='';
+    selectedFile=null;
     skip.hidden=true;
     controller?.abort();controller=new AbortController();
-    const {signal}=controller,file=f.pdf.files[0];
+    const {signal}=controller;
     fields.disabled=fields.hidden=submit.disabled=preview.hidden=true;
     f.reviewed.checked=false;
-    if(!file||file.size>3145728){status.textContent='Choose a PDF up to 3 MB.';return;}
+    const photo=input===f.camera||source.type?.startsWith('image/')||/\.(jpg|jpeg|webp|png|heic|heif)$/i.test(source.name);
+    $('invoice-file').textContent=source.name||'Invoice';
+    let file=source;
+    if(photo){
+      status.textContent='Preparing photo…';
+      try{file=await invoicePhotoPDF(source);}
+      catch(err){
+        if(!signal.aborted)status.textContent=err.message||'Choose a different photo or PDF.';
+        return;
+      }
+      if(signal.aborted||!form.isConnected)return;
+      $('invoice-file').textContent='Photo converted to PDF · '+Math.ceil(file.size/1000)+' KB';
+    }
+    if(file.size>3145728){status.textContent='Choose a PDF up to 3 MB.';return;}
+    selectedFile=file;
     skip.hidden=false;
     status.textContent='Reading PDF…';
     let found={};
@@ -142,18 +182,19 @@ function invoiceUpload(o){
   };
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(fields.disabled||submit.disabled)return;
-    const file=f.pdf.files[0],p=Object.fromEntries(new FormData(form));
+    if(fields.disabled||submit.disabled||!selectedFile)return;
+    const file=selectedFile,p=Object.fromEntries(new FormData(form));
     delete p.pdf;
-    submit.disabled=f.pdf.disabled=true;
+    delete p.camera;
+    submit.disabled=f.pdf.disabled=f.camera.disabled=true;
     try{
       const base64=await new Promise((resolve,reject)=>{
         const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);
       });
       if(!form.isConnected)return;
       const detail=await run('importInvoice',{...bookingRef(o),...p,base64},
-        'Link invoice '+p.invoiceNumber+' to '+o.customerId+' · '+o.customerName+'? The original PDF will be saved in Docs. Payments and booking amount stay unchanged.');
+        'Link invoice '+p.invoiceNumber+' to '+o.customerId+' · '+o.customerName+'? The PDF will be saved in Docs. Payments and booking amount stay unchanged.');
       await afterSave(detail,'documents');toast('Invoice linked');
-    }finally{f.pdf.disabled=false;verify();}
+    }finally{f.pdf.disabled=f.camera.disabled=false;verify();}
   };
 }
