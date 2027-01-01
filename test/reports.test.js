@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {reportView,voucherOrders}=require('../public/reports');
+const {reportView,voucherOrders,searchOrders}=require('../public/reports');
 
 test('registry filters follow the current customer link across all three tabs',()=>{
   const invoices=[{OrderId:'n',Source:'Normal bill'},{OrderId:'s',Source:'Invoice only'},{OrderId:'c',CustomerId:'C1'}];
@@ -115,4 +115,32 @@ test('manual entry ignores a late scan and accepts a different invoice total',as
   await camera.onchange();
   assert.equal(submit.disabled,true);
   assert.equal(get('read-status').textContent,'Unreadable photo');
+});
+
+test('slash search limits matches to one field, accepts padded numbers and keeps free search',()=>{
+  const a={customerName:'Ravi',customerId:'C1',mobile:'98765 43210',serialNumber:'0123',plateNumber:'GJ/08552/0193/2026/0123',reference:'Anil Shah'};
+  const b={customerName:'Anil Shah',customerId:'C2',mobile:'123',serialNumber:'0987',reference:'98765',plateNumber:'GJ/08552/0193/2026/0987'};
+  const list=[a,b];
+  for(const q of ['/mobile 98765','/mobile 9876543210','/sn 000123','/reference Anil Shah','/PLATE:123','/plate GJ/8552/193/2026/000123','/id c1']){
+    assert.deepEqual(searchOrders(list,q),[a],q);
+  }
+  assert.deepEqual(searchOrders(list,'/mobile 123'),[b]);
+  assert.deepEqual(searchOrders(list,'/plate 193'),[]);
+  assert.deepEqual(searchOrders(list,'/reference ravi'),[]);
+  for(const s of ['/','/mo','/mobile ','Anil Shah',''])assert.deepEqual(searchOrders(list,s),list);
+});
+test('reports use numeric invoice and plate ordering without changing source rows',()=>{
+  const invoices=['99','1000','101'].map((InvoiceNumber,i)=>({InvoiceNumber,OrderId:String(i),CustomerName:['B','C','A'][i],CustomerId:'C'+i}));
+  const plateNumbers=invoices.map((x,i)=>({...x,PlateNumber:'GJ/08552/0193/2026/'+['09','0100','012'][i],CreatedAt:['2026-01-01','2026-01-03','2026-01-02'][i]}));
+  const data={invoices,plateNumbers,serialNumbers:[]};
+  const ids=rows=>rows.map(x=>x.OrderId).join('');
+  assert.equal(ids(reportView(data).inv),'120');
+  for(const [sort,expected] of Object.entries({asc:'021',desc:'120',newest:'120',oldest:'021',name:'201'}))
+    assert.equal(ids(reportView(data,'All types',sort).plate),expected);
+  const result=reportView(data,'Added customer','desc',{inv:'1000',plate:'000012'});
+  assert.equal(ids(result.inv),'1');
+  assert.equal(ids(result.plate),'2');
+  assert.equal(ids(reportView(data,'All types','asc',{inv:'c0'}).inv),'0');
+  assert.equal(ids(data.plateNumbers),'012');
+  assert.equal(ids(data.invoices),'012');
 });

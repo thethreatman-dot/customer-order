@@ -1,5 +1,45 @@
 'use strict';
-function reportView(data,view){
+const orderSearchFields=[
+  ['mobile','Mobile number','mobile'],['sn','Serial number','serialNumber'],['reference','Reference','reference'],
+  ['plate','Plate no. / UCC','plateNumber'],['invoice','Invoice number','invoiceNumber'],['id','Customer ID','customerId'],
+  ['name','Customer name','customerName'],['address','Address / village','address'],['pin','PIN code','pinCode'],
+  ['machine','Machine','machine'],['remarks','Remarks','remarks']
+];
+function searchText(value){
+  return String(value??'').trim().toLowerCase().replace(/\s+/g,' ');
+}
+function matchesSearch(value,q,key){
+  const text=searchText(value);
+  if(!q)return true;
+  if(key==='plateNumber'&&/^\d+$/.test(q)){
+    // Suffix-only queries should not match the shared year or manufacturer code.
+    return matchesSearch(text.split('/').pop(),q,'serialNumber');
+  }
+  if(text.includes(q))return true;
+  if(key==='mobile'&&/^[+\d ()-]+$/.test(q)){
+    const digits=q.replace(/\D/g,'');
+    return !!digits&&text.replace(/\D/g,'').includes(digits);
+  }
+  if(key==='plateNumber'){
+    const normalize=s=>s.replace(/\s*\/\s*/g,'/').replace(/(^|\/)0+(?=\d)/g,'$1');
+    return q.includes('/')&&normalize(text).includes(normalize(q));
+  }
+  return (key==='serialNumber'||key==='invoiceNumber')&&/^\d+$/.test(q)&&/^\d+$/.test(text)&&
+    text.replace(/^0+(?=\d)/,'')===q.replace(/^0+(?=\d)/,'');
+}
+function searchOrders(orders,query){
+  const raw=searchText(query);
+  const command=raw.match(/^\/([a-z]+)(?:[\s:,]+(.*))?$/);
+  const field=command&&orderSearchFields.find(([id])=>id===command[1]);
+  if(field)return orders.filter(o=>matchesSearch(o[field[2]],command[2]||'',field[2]));
+  if(/^\/[a-z]*$/.test(raw)&&orderSearchFields.some(([id])=>('/'+id).startsWith(raw)))return orders.slice();
+  if(!raw)return orders.slice();
+  return orders.filter(o=>orderSearchFields.some(([,,key])=>matchesSearch(o[key],raw,key))||
+    (raw.includes(' ')&&searchText(orderSearchFields.map(([,,key])=>o[key]).join(' ')).includes(raw)));
+}
+const plateSorts={asc:'Plate · low to high',desc:'Plate · high to low',newest:'Newest assigned',oldest:'Oldest assigned',name:'Customer · A–Z'};
+const reportCollator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+function reportView(data,view,plateSort='asc',queries={}){
   const types=new Map(data.invoices.map(x=>[x.OrderId,x.CustomerId?'Added customer':x.Source==='Normal bill'?'Normal bill':'Subsidy bill']));
   const categories=['Added customer','Subsidy bill','Normal bill','Unlinked'];
   function select(rows){
@@ -8,12 +48,32 @@ function reportView(data,view){
     if(categories.includes(view))return tagged.filter(x=>x.type===view);
     return tagged;
   }
-  return {categories,plate:select(data.plateNumbers),serial:select(data.serialNumbers),inv:select(data.invoices)};
+  function search(rows,tab,key){
+    const q=searchText(queries[tab]);
+    if(!q)return rows.slice();
+    return rows.filter(x=>matchesSearch(x[key],q,tab==='plate'?'plateNumber':'invoiceNumber')||
+      searchText(x.CustomerName).includes(q)||searchText(x.CustomerId).includes(q));
+  }
+  const plate=search(data.plateNumbers,'plate','PlateNumber');
+  const inv=search(data.invoices,'inv','InvoiceNumber');
+  const cmp=reportCollator.compare;
+  inv.sort((a,b)=>cmp(b.InvoiceNumber,a.InvoiceNumber));
+  plate.sort((a,b)=>{
+    if(plateSort==='name')return cmp(a.CustomerName||'\uffff',b.CustomerName||'\uffff');
+    if(plateSort==='newest'||plateSort==='oldest'){
+      if(!a.CreatedAt||!b.CreatedAt)return Number(!a.CreatedAt)-Number(!b.CreatedAt);
+      return (plateSort==='newest'?-1:1)*a.CreatedAt.localeCompare(b.CreatedAt);
+    }
+    const x=a.PlateNumber||'',y=b.PlateNumber||'';
+    return (plateSort==='desc'?-1:1)*(cmp(x.split('/').pop(),y.split('/').pop())||cmp(x,y));
+  });
+  // Stable grouping preserves the chosen number order within each type.
+  return {categories,plate:select(plate),serial:select(data.serialNumbers),inv:select(inv)};
 }
 function voucherOrders(orders,issued){
   return orders.filter(o=>o.voucher==='Yes'&&Boolean(o.invoiceIssued||o.invoiceNumber)===issued);
 }
-if(typeof module!=='undefined')module.exports={reportView,voucherOrders};
+if(typeof module!=='undefined')module.exports={reportView,voucherOrders,searchOrders};
 
 
 // Legacy history contains a mix of database rows and lower-case form fields.

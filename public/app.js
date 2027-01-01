@@ -1,5 +1,5 @@
 'use strict';
-const state = {data: null, view: 'dashboard', search: '', detailTab: 'summary', regTab: 'plate', payLogs: []};
+const state = {data: null, view: 'dashboard', search: '', detailTab: 'summary', regTab: 'plate', reportSearch:{}, plateSort:'asc', payLogs: []};
 const icon = name => '<i aria-hidden="true">' + name + '</i>';
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -240,16 +240,66 @@ function renderDashboard() {
 function renderOrders() {
   setContent(`<div class="page-title"><h1>Orders</h1>${newButton()}</div>
     ${backupButton()}
-    <div class="filters"><input type="search" aria-label="Search orders" placeholder="Search name, ID, phone, plate, S/N or invoice" value="${esc(state.search)}" oninput="state.search=this.value;filterOrders()">
+    <div class="filters"><div class="order-search">
+      <input id="order-query" type="search" role="combobox" aria-label="Search orders" aria-expanded="false" aria-autocomplete="list" aria-controls="order-fields" autocomplete="off" placeholder="Search orders or type / for fields" value="${esc(state.search)}">
+      <div id="order-fields" role="listbox" aria-label="Search by field" hidden></div>
+    </div>
     ${quickInvoiceButton()}</div><div class="order-layout orders-page">${filterPanel()}<section><p id="match-count"></p><div class="order-list" id="orders"></div></section></div>`);
+  setupOrderSearch();
   filterOrders();
 }
+function setupOrderSearch(){
+  const input=$('order-query'),menu=$('order-fields');
+  let active=-1;
+  function close(){
+    active=-1;
+    menu.hidden=true;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+  }
+  function choose(id){
+    input.value='/'+id+' ';
+    input.focus();
+    close();
+    state.search=input.value;
+    filterOrders();
+  }
+  function suggest(){
+    close();
+    const q=input.value.trimStart().toLowerCase();
+    if(!/^\/[a-z]*$/.test(q))return;
+    const matches=orderSearchFields.filter(([id])=>('/'+id).startsWith(q));
+    if(!matches.length)return;
+    menu.innerHTML=matches.map(([id,label])=>`<div role="option" id="field-${id}" data-field="${id}" aria-selected="false"><code>/${id}</code>${label}</div>`).join('');
+    menu.scrollTop=0;
+    menu.hidden=false;
+    input.setAttribute('aria-expanded','true');
+  }
+  menu.onmousedown=e=>e.preventDefault();
+  menu.onclick=e=>{
+    const option=e.target.closest('[data-field]');
+    if(option)choose(option.dataset.field);
+  };
+  input.onblur=close;
+  input.onfocus=suggest;
+  input.oninput=()=>{state.search=input.value;suggest();filterOrders();};
+  input.onkeydown=e=>{
+    if(menu.hidden||e.isComposing)return;
+    if(e.key==='Escape'){e.preventDefault();close();return;}
+    const options=menu.children;
+    if(e.key==='Enter'){e.preventDefault();choose(options[Math.max(active,0)].dataset.field);return;}
+    if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();
+    if(active>=0)options[active].setAttribute('aria-selected','false');
+    active=active<0?(e.key==='ArrowDown'?0:options.length-1):(active+(e.key==='ArrowDown'?1:-1)+options.length)%options.length;
+    const current=options[active];
+    current.setAttribute('aria-selected','true');
+    input.setAttribute('aria-activedescendant',current.id);
+    current.scrollIntoView({block:'nearest'});
+  };
+}
 function filterOrders() {
-  const q=state.search.trim().toLowerCase();
-  const numberQuery=/^\d{1,6}$/.test(q)?String(Number(q)):'';
-  const ucc=q.split('/').map((x,i)=>i?String(Number(x)):x).join('/');
-  const items=state.data.orders.filter(o=>(o.plateNumber && ((numberQuery&&String(Number(o.plateNumber.split('/').pop()))===numberQuery)||
-    (q.includes('/')&&o.plateNumber.toLowerCase().split('/').map((x,i)=>i?String(Number(x)):x).join('/')===ucc)))||[o.customerName,o.customerId,o.mobile,o.address,o.pinCode,o.machine,o.plateNumber,o.serialNumber,o.invoiceNumber].join(' ').toLowerCase().includes(q));
+  const items=searchOrders(state.data.orders,state.search);
   applyFilters(items);
   $('orders').innerHTML = items.map(o=>orderCard(o)).join('') || '<div class="empty">No matching orders.</div>';
 }
@@ -1462,7 +1512,37 @@ function renderRegistriesView() {
     serial:['S/N', visible.serial, 'SerialNumber'],
     inv:['Invoices', visible.inv, 'InvoiceNumber']
   };
-  const [title,records,key] = tabs[state.regTab];
+  const [title] = tabs[state.regTab];
+  const plate=state.regTab==='plate';
+  setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
+    <label class="report-select">View
+      <select onchange="state.reportView=this.value;renderRegistriesView()">
+        ${['All types','Sort by type',...visible.categories].map(v=>`<option ${view===v?'selected':''}>${v}</option>`).join('')}
+      </select></label>
+    <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
+    ${state.regTab==='serial'?'':`<div class="report-tools">
+      <input type="search" aria-label="Search ${plate?'plates':'invoices'}" placeholder="${plate?'Plate no.':'Invoice no.'}, name or ID" value="${esc(state.reportSearch[state.regTab]||'')}" oninput="state.reportSearch[state.regTab]=this.value;renderReportRows()">
+      ${plate?`<select aria-label="Sort plates" onchange="state.plateSort=this.value;renderReportRows()">
+        ${Object.entries(plateSorts).map(([id,label])=>`<option value="${id}" ${id===state.plateSort?'selected':''}>${label}</option>`).join('')}
+      </select>
+      <button class="btn btn-secondary" onclick="choosePlateCustomer()">${icon('add')}Add plate no.</button>`:
+      `<button class="btn btn-secondary" onclick="chooseInvoiceUpload()">${icon('upload_file')}Upload invoice</button>`}
+    </div>`}
+    <section class="card panel registry${state.regTab!=='serial'?' registry-menus':''}"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
+    ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
+    <small id="report-count" role="status" hidden></small><div id="report-rows"></div></section>`);
+  renderReportRows();
+}
+function renderReportRows(){
+  const r=state.registries,tab=state.regTab;
+  const exported=new Set(r.exportedPlateNumbers);
+  const downloaded=x=>exported.has(x.NumberId);
+  const records=reportView(r,state.reportView,state.plateSort,state.reportSearch)[tab];
+  const key={inv:'InvoiceNumber',plate:'PlateNumber',serial:'SerialNumber'}[tab];
+  const searching=!!state.reportSearch[tab]?.trim();
+  const count=$('report-count');
+  count.hidden=!searching;
+  count.textContent=records.length+' match'+(records.length===1?'':'es')+(tab==='plate'?' · XLS includes all new plates in this view, regardless of search.':'');
   const byOrder=new Map(r.invoices.map(x=>[x.OrderId,x]));
   const rows=records.map(x=>{
     const invoice=state.regTab==='inv', plate=state.regTab==='plate';
@@ -1482,17 +1562,7 @@ function renderRegistriesView() {
       <button class="link" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,false)">${icon('edit')}Change</button>
       <button class="link negative" data-number-id="${esc(x.NumberId)}" onclick="plateEditor(this,true)">${icon('delete')}Delete</button>`):''}</div>`;
   }).join('');
-  setContent(`<div class="page-title"><div><h1>Reports</h1><p>Plate numbers, serial numbers and invoices</p></div>${quickInvoiceButton()}</div>
-    <label class="report-select">View
-      <select onchange="state.reportView=this.value;renderRegistriesView()">
-        ${['All types','Sort by type',...visible.categories].map(v=>`<option ${view===v?'selected':''}>${v}</option>`).join('')}
-      </select></label>
-    <div class="tabs">${Object.entries(tabs).map(([id,[label,list]])=>`<button class="${id===state.regTab?'active':''}" onclick="state.regTab='${id}';renderRegistriesView()">${label} (${list.length})</button>`).join('')}</div>
-    ${state.regTab==='plate'?`<button class="btn btn-secondary" onclick="choosePlateCustomer()">${icon('add')}Add plate no.</button>`:
-      state.regTab==='inv'?`<button class="btn btn-secondary" onclick="chooseInvoiceUpload()">${icon('upload_file')}Upload invoice</button>`:''}
-    <section class="card panel registry${state.regTab!=='serial'?' registry-menus':''}"><header><h3>${state.regTab==='serial'?'Serial No.':title}</h3>
-    ${state.regTab==='plate' ? `<button class="btn btn-primary btn-sm" onclick="downloadPlateBatch(this)" ${pending?'':'disabled'}>${icon('download')}Download XLS (${pending})</button>` : ''}</header>
-    ${rows || '<div class="empty">No numbers issued yet.</div>'}</section>`);
+  $('report-rows').innerHTML=rows||`<div class="empty">${searching?'No matches found.':'No numbers issued yet.'}</div>`;
 }
 async function downloadPlateBatch(button) {
   const {exportedPlateNumbers}=state.registries;

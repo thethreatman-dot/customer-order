@@ -520,3 +520,19 @@ dialog [data-number-check][aria-invalid=true]{border-color:var(--danger);outline
 #pdf-import .plain-fields {display:grid;gap:14px}
 #invoice-preview {max-height:50vh;object-fit:contain;background:var(--soft)}
 .incomplete {white-space:normal;overflow-wrap:anywhere}
+
+.order-search {position:relative;flex:1;min-width:0}
+#order-fields {position:absolute;top:calc(100% + 5px);left:0;z-index:20;width:min(380px,calc(100vw - 32px));max-height:min(340px,40dvh);overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px #0002;border-radius:12px;padding:4px}
+#order-fields [role=option] {display:grid;grid-template-columns:100px 1fr;align-items:center;min-height:42px;padding:6px 12px;border-radius:8px;cursor:pointer}
+#order-fields code {color:var(--primary);font-weight:600}
+#order-fields [role=option]:is(:hover,[aria-selected=true]) {background:var(--tint)}
+.report-tools {display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap}
+.report-tools input {flex:1 1 230px}
+.report-tools select {flex:0 1 200px;width:auto}
+#report-count {padding:10px 16px;background:var(--soft)}
+@media(max-width:640px){
+  .report-tools {gap:8px}
+  .report-tools input {flex-basis:100%}
+  .report-tools select {flex:1;width:0;font-size:13px}
+  .report-tools .btn {padding-inline:10px;font-size:13px}
+}
