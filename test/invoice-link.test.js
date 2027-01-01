@@ -143,23 +143,53 @@ test('manual reservations survive unlink, reassignment, delivery and invoicing',
   assert.equal((await run('getRegistries')).plateNumbers[0].NumberId,free.NumberId);
   await assert.rejects(run('unlinkPlate',d.order),/invoice/);
 });
-test('original PDF is preserved, duplicate and mismatched imports roll back', {skip:!sqlite},async t=>{
+test('scanned total stays separate from booking and PDF is preserved through edits and relinking', {skip:!sqlite},async t=>{
   const {run,buyer,query}=await fixture(t);
   const doc=await require('pdf-lib').PDFDocument.create();doc.addPage();
   const base64=Buffer.from(await doc.save()).toString('base64');
   const a=(await run('saveBooking',buyer)).order;
   await run('assignPlate',{...a,plateNumber:'123'});
   const current=(await run('getOrderDetail',a.orderId)).order;
-  const p={...current,invoiceNumber:'99',invoiceDate:buyer.invoiceDate,total:current.totalBill,base64};
-  await assert.rejects(run('importInvoice',{...p,total:p.total+1}),/total/);
+  const p={...current,invoiceNumber:'99',invoiceDate:buyer.invoiceDate,total:152250,base64};
+  await assert.rejects(run('importInvoice',{...p,total:0}),/total/);
   await assert.rejects(run('importInvoice',{...p,plateNumber:'555'}),/assigned/);
   assert.equal((await run('getRegistries')).invoices.length,0);
   const d=await run('importInvoice',p);
   assert.equal(d.order.totalBill,current.totalBill);
   assert.equal(d.order.invoiceNumber,'99');
+  assert.equal(+d.invoice.TotalBill,152250);
+  assert.notEqual(d.order.totalBill,152250);
+  const changed=await run('changeBookingAmount',{...d.order,previousTotal:d.order.totalBill,baseAmount:'140000',total:'147000'});
+  assert.equal(changed.order.totalBill,147000);
+  assert.equal(+changed.invoice.TotalBill,152250);
   assert.equal(d.documents[0].FileId,d.invoice.FileId);
   assert.equal(query('select data from "Files" where id=$1',[d.invoice.FileId]).rows[0].data.toString('base64'),base64);
   const b=(await run('saveBooking',{...buyer,customerName:'Second'})).order;
   await assert.rejects(run('importInvoice',{...p,...b,invoiceNumber:'099'}),/unique/);
   await assert.rejects(run('changePlate',{numberId:(await run('getRegistries')).plateNumbers[0].NumberId,action:'delete'}),/original/);
+  const change=(x,b,action)=>run('changeInvoiceLink',{action,invoiceId:x.InvoiceId,from:x.OrderId,number:x.InvoiceNumber,fileId:x.FileId,
+    updatedAt:x.UpdatedAt,orderId:b.orderId,name:b.customerName,customerId:b.customerId,orderUpdatedAt:b.updatedAt});
+  await change(changed.invoice,changed.order,'unlink');
+  await change((await run('getRegistries')).invoices[0],b,'link');
+  const next=await run('getOrderDetail',b.orderId);
+  assert.equal(next.order.totalBill,b.totalBill);
+  assert.equal(+next.invoice.TotalBill,152250);
+  assert.equal(next.invoice.FileId,d.invoice.FileId);
+});
+
+test('price override affects only the selected booking and preserves payments and issued invoices',{skip:!sqlite},async t=>{
+  const {run,buyer}=await fixture(t);
+  const a=(await run('saveBooking',{...buyer,advanceLines:[{mode:'Cash',amount:1000}]})).order;
+  const b=(await run('saveBooking',{...buyer,customerName:'Other'})).order;
+  const p={...a,previousTotal:a.totalBill,baseAmount:145000,total:152250};
+  await assert.rejects(run('changeBookingAmount',{...p,total:100}),/changed/);
+  await assert.rejects(run('changeBookingAmount',{...p,baseAmount:-1}),/positive/);
+  const saved=await run('changeBookingAmount',p);
+  assert.equal(saved.order.balanceDue,151250);
+  assert.equal(saved.order.totalPaid,1000);
+  assert.equal((await run('getOrderDetail',b.orderId)).order.totalBill,b.totalBill);
+  await assert.rejects(run('changeBookingAmount',p),/changed/);
+  const issued=await run('generateInvoice',a.orderId,{invoiceNumber:'890',invoiceDate:buyer.invoiceDate,plateNumber:'222',serialNumber:'222'});
+  assert.equal(+issued.invoice.TotalBill,152250);
+  await assert.rejects(run('changeBookingAmount',{...p,...issued.order}),/fixed/);
 });

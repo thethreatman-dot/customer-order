@@ -15,7 +15,7 @@ module.exports = async (req, res) => {
   try{
     const {name,args,actionPassword,editGrant,confirmed}=req.body||{};
     const params=Array.isArray(args)?args:[];
-    const editing=name==='saveBooking'&&!!params[0]?.orderId;
+    const editing=name==='changeBookingAmount'||(name==='saveBooking'&&!!params[0]?.orderId);
     if(typeof name!=='string'||name==='setupDatabase')throw new Error('Unavailable');
     const deletingPlate=name==='changePlate'&&params[0]?.action==='delete';
     if(deletingPlate||['assignPlate','unlinkPlate','importInvoice','changeInvoiceLink','attachInvoiceCustomer','unlockBooking','deleteCustomer','deleteInvoice'].includes(name)){

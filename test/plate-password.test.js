@@ -32,5 +32,6 @@ test('plate deletion requires the app password, while editing still uses confirm
     for(const password of [undefined,'','wrong'])assert.equal((await send(action,password,true,name)).ok,false);
     assert.equal((await send(action,process.env.APP_PASSWORD,true,name)).ok,true);
   }
+  assert.equal((await send('save',undefined,true,'changeBookingAmount')).ok,false);
   assert.equal(calls.length,8);
 });

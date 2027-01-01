@@ -57,7 +57,7 @@ test('extract digital and scanned subsidy numbers, dates and totals',()=>{
   }
 });
 
-test('manual entry ignores a late scan and rejects a different total',async()=>{
+test('manual entry ignores a late scan and accepts a different invoice total',async()=>{
   const el={},noop=()=>{},get=id=>el[id]??={value:'',focus:noop,setCustomValidity:noop,refreshNumber:noop};
   let finish;
   const form=get('pdf-import'),submit={};
@@ -79,7 +79,8 @@ test('manual entry ignores a late scan and rejects a different total',async()=>{
   assert.equal(get('read-fields').disabled,false);
   get('total').value='149';
   get('total').oninput();
-  assert.equal(submit.disabled,true);
+  assert.equal(submit.disabled,false);
+  assert.match(get('total-match').textContent,/Different total allowed/);
   get('total').value='150';
   get('total').oninput();
   assert.equal(submit.disabled,false);
@@ -99,6 +100,17 @@ test('manual entry ignores a late scan and rejects a different total',async()=>{
   assert.equal(get('invoiceNumber').value,'480');
   assert.equal(get('reviewed').checked,false);
   assert.equal(submit.disabled,false);
+  // The shared submit handler disables the button before calling the form handler.
+  submit.disabled=true;
+  let sent;
+  ctx.FileReader=class{readAsDataURL(file){assert.equal(file,pdf);this.result='data:application/pdf;base64,YQ==';this.onload();}};
+  ctx.FormData=class extends Map{constructor(){super([['total','149'],['invoiceNumber','480']]);}};
+  ctx.run=async(name,p)=>{sent={name,p};};
+  ctx.afterSave=ctx.toast=noop;
+  await form.onsubmit({preventDefault:noop});
+  assert.equal(sent?.name,'importInvoice');
+  assert.equal(sent.p.total,'149');
+  assert.equal(sent.p.base64,'YQ==');
   ctx.invoicePhotoPDF=async()=>{throw Error('Unreadable photo');};
   await camera.onchange();
   assert.equal(submit.disabled,true);

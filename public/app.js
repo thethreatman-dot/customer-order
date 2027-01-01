@@ -58,7 +58,7 @@ function askLogin() {
   return loginPending;
 }
 async function run(name, ...args) {
-  const editing=name==='saveBooking'&&args[0].orderId;
+  const editing=name==='changeBookingAmount'||(name==='saveBooking'&&args[0].orderId);
   let actionPassword;
   if(name==='deleteCustomer')actionPassword=args.splice(1,1)[0];
   else if(['assignPlate','unlinkPlate','importInvoice'].includes(name))actionPassword=await confirmAction(name,true,args.pop());
@@ -74,6 +74,7 @@ async function run(name, ...args) {
   else if(!/^(get|suggest)/.test(name))await confirmAction(name);
   const r=await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,args,actionPassword,confirmed:true,editGrant:editing?state.editGrant:undefined})});
   if (r.status === 401) { await askLogin(); if(actionPassword) throw new Error('Signed in. Please submit again.'); return run(name, ...args); }
+  if(r.status===413)throw Error('Upload too large. Choose a PDF under 3 MB or take a photo.');
   const j = await r.json();
   if (!j.ok) throw new Error(j.error);
   if(j.result?.numberIndex)cacheNumbers(j.result.numberIndex);
@@ -316,6 +317,10 @@ function renderProfile() {
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
+          ${!issued(o)||d.invoice?.Source==='Uploaded PDF'?`<div class="row">
+            <small>${d.invoice?'Uploaded invoice · '+money(d.invoice.TotalBill):'This booking only'}</small>
+            <button class="link" onclick="editBookingAmount()">${icon('edit')} Change amount</button>
+          </div>`:''}
           <div class="payment-progress">
           <progress max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Payment progress"></progress>
           <div class="row"><small class="positive">${money(t.totalPaid)} paid (${percent}%)</small><small>${count} payment${count===1?'':'s'}</small></div>
@@ -870,7 +875,7 @@ async function manageInvoiceLink(button){
     if(!o)throw Error('Refresh to load the customer.');
     const label=inv.InvoiceNumber+' ('+inv.CustomerName+')';
     const target=o.customerId+' · '+o.customerName+' · '+o.machine;
-    const message=link?`Link invoice ${label} to ${target}? Booking total ${money(o.totalBill)} will use the invoice total ${money(inv.TotalBill)} while linked. Check the buyer and machine before confirming. Payments and the original PDF stay unchanged.`:
+    const message=link?`Link invoice ${label} to ${target}? ${inv.Source==='Uploaded PDF'?`Booking total ${money(o.totalBill)} stays unchanged. PDF total ${money(inv.TotalBill)}.`:`Booking total ${money(o.totalBill)} will use the invoice total ${money(inv.TotalBill)} while linked.`} Check the buyer and machine before confirming. Payments and the original PDF stay unchanged.`:
       `Unlink invoice ${label} from ${target}? The PDF, plate and S/N stay with the standalone bill in Reports. Payments stay with the booking. Its original price and current tax settings apply again. Invoice handover will be cleared.`;
     await run('changeInvoiceLink',{action:link?'link':'unlink',invoiceId:inv.InvoiceId,from:inv.OrderId,
       number:inv.InvoiceNumber,fileId:inv.FileId,updatedAt:inv.UpdatedAt,orderId:o.orderId,

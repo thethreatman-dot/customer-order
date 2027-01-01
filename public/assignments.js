@@ -2,6 +2,46 @@
 function bookingRef(o){
   return o?{orderId:o.orderId,customerId:o.customerId,updatedAt:o.updatedAt}:{};
 }
+async function editBookingAmount(){
+  const {order:o,invoice}=state.selected;
+  state.editGrant=await run('unlockBooking',o.orderId);
+  setModal(header('Change booking amount',o.customerId+' · '+o.customerName)+`
+    <form id="booking-price"><div class="modal-body stack">
+      <div class="inset">Current total ${money(o.totalBill)} · Paid ${money(o.totalPaid)}</div>
+      <p>Only this booking changes. Payments, settings and saved PDFs stay unchanged.</p>
+      ${invoice?`<small>Uploaded invoice total · ${money(invoice.TotalBill)}</small>`:''}
+      <div class="pair">${['Before GST','Total incl. GST'].map((label,i)=>input(label+' (₹)',i?'gross':'base',i?o.totalBill:o.baseAmount,'required min="0.01" step="0.01"','number')).join('')}</div>
+      <div id="amount-preview" role="status"></div>
+    </div>${actions('Save amount')}</form>`);
+  const form=$('booking-price'),{base,gross}=form.elements;
+  const rates=[o.cgst,o.sgst].map(n=>Math.round(n*100));
+  const tax=(b,r)=>Number((BigInt(b)*BigInt(r)+5000n)/10000n);
+  function update(fromTotal){
+    const source=fromTotal?gross:base;
+    gross.setCustomValidity('');
+    const cents=Math.round(Number(source.value)*100);
+    const info=$('amount-preview');
+    if(!Number.isSafeInteger(cents)||cents<=0){info.textContent='Enter a valid amount.';return;}
+    const b=fromTotal?Math.round(cents*10000/(10000+rates[0]+rates[1])):cents;
+    const [c,s]=rates.map(r=>tax(b,r)),total=(b+c+s)/100;
+    if(fromTotal){
+      base.value=(b/100).toFixed(2);
+      if(total!==cents/100)gross.setCustomValidity('GST rounding gives '+money(total)+'. Enter that total or edit the base amount.');
+    }else gross.value=total.toFixed(2);
+    info.innerHTML=billBreakdown({...o,baseAmount:b/100,cgstAmount:c/100,sgstAmount:s/100,totalBill:total})+
+      `<p>${total<o.totalPaid?'Overpaid':'New balance due'} · ${money(Math.abs(total-o.totalPaid))}</p>`;
+  }
+  base.oninput=()=>update(false);
+  gross.oninput=()=>update(true);
+  update(false);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const result=await run('changeBookingAmount',{...bookingRef(o),baseAmount:base.value,total:gross.value,previousTotal:o.totalBill});
+    state.editGrant=null;
+    await afterSave(result);
+    toast('Booking amount updated');
+  };
+}
 function pickBooking(title,orders,choose,allowFree=false){
   setModal(header(title)+`<div class="modal-body stack">
     <label>Find customer<input id="assign-query" type="search" placeholder="Name, ID, phone, village or reference"></label>
@@ -103,6 +143,7 @@ function invoiceUpload(o){
       <div class="pair">${input('S/N'+(invoiceRequired('serialNumber')?' *':''),'serialNumber','',invoiceRequired('serialNumber')?'required':'')}
       ${input('PDF total incl. GST *','total','','required min="0.01" step="0.01"','number')}</div>
       <small id="total-match" role="status"></small>
+      <small class="negative" role="alert" id="import-error"></small>
       <details><summary>Text read from PDF</summary><p id="scan-text" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></details>
       <label class="tick"><input name="reviewed" type="checkbox" required>I checked the customer, numbers, date and total against the PDF.</label>
     </fieldset>
@@ -114,9 +155,9 @@ function invoiceUpload(o){
   modal.addEventListener('close',()=>controller?.abort(),{once:true});
   function verify(){
     const same=Number(f.total.value)===Number(o.totalBill);
-    match.textContent=same?'Matches booking total':'PDF total must match '+money(o.totalBill)+'. The booking amount will not change.';
-    match.className=same?'positive':'negative';
-    f.total.setCustomValidity(same?'':match.textContent);
+    match.textContent=!f.total.value?'Enter the total printed on the invoice.':same?'Matches booking total':
+      'Different total allowed. Booking stays at '+money(o.totalBill)+'.';
+    match.className=same?'positive':'';
     const raw=f.plateNumber.value.trim().toUpperCase();
     const key=n=>n.replace(/(^|\/)(\d{1,6})$/,(_,a,b)=>a+b.padStart(6,'0'));
     const full=/^\d+$/.test(raw)?state.data.settings.plateOptions.base+raw:raw;
@@ -124,13 +165,15 @@ function invoiceUpload(o){
     note.textContent=conflict?'Plate already assigned or reserved.':full;
     note.className=conflict?'negative':'';
     f.plateNumber.setCustomValidity(conflict?note.textContent:'');
-    submit.disabled=!same||conflict||fields.disabled;
+    submit.disabled=conflict||fields.disabled||f.pdf.disabled===true;
   }
   f.total.oninput=f.plateNumber.oninput=verify;
   const skip=$('skip-read');
   function reveal(found){
     skip.hidden=true;
     for(const key of ['invoiceNumber','invoiceDate','plateNumber','serialNumber','total'])f[key].value=found[key]||'';
+    if(!f.plateNumber.value&&o.plateNumber)f.plateNumber.value=o.plateNumber;
+    if(!f.serialNumber.value&&o.serialNumber)f.serialNumber.value=o.serialNumber;
     $('scan-text').textContent=found.rawText||'No readable text found.';
     if(found.rawText==='')status.textContent='No readable text. Fill the fields manually from the PDF.';
     else if(found.invoiceNumber!==undefined)status.textContent='Review the extracted details. Correct missing or misread fields before linking.';
@@ -152,6 +195,7 @@ function invoiceUpload(o){
     if(!source)return;
     input.value='';
     selectedFile=null;
+    $('import-error').textContent='';
     skip.hidden=true;
     controller?.abort();controller=new AbortController();
     const {signal}=controller;
@@ -182,19 +226,26 @@ function invoiceUpload(o){
   };
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(fields.disabled||submit.disabled||!selectedFile)return;
+    // The global submit handler already disables the button while saving.
+    if(fields.disabled||f.pdf.disabled||!selectedFile)return;
     const file=selectedFile,p=Object.fromEntries(new FormData(form));
     delete p.pdf;
     delete p.camera;
     submit.disabled=f.pdf.disabled=f.camera.disabled=true;
     try{
+      $('import-error').textContent='';
       const base64=await new Promise((resolve,reject)=>{
         const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);
       });
       if(!form.isConnected)return;
       const detail=await run('importInvoice',{...bookingRef(o),...p,base64},
-        'Link invoice '+p.invoiceNumber+' to '+o.customerId+' · '+o.customerName+'? The PDF will be saved in Docs. Payments and booking amount stay unchanged.');
+        'Link invoice '+p.invoiceNumber+' to '+o.customerId+' · '+o.customerName+'? PDF total '+money(Number(p.total))+'. The PDF will be saved in Docs. Payments and booking amount stay unchanged.');
       await afterSave(detail,'documents');toast('Invoice linked');
+    }catch(err){
+      if(!form.isConnected)throw err;
+      const error=$('import-error');
+      error.textContent=err.message||'Upload failed. Check your connection and try again.';
+      error.scrollIntoView({block:'nearest'});
     }finally{f.pdf.disabled=f.camera.disabled=false;verify();}
   };
 }
