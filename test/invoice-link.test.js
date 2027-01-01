@@ -193,3 +193,54 @@ test('price override affects only the selected booking and preserves payments an
   assert.equal(+issued.invoice.TotalBill,152250);
   await assert.rejects(run('changeBookingAmount',{...p,...issued.order}),/fixed/);
 });
+
+for(const source of ['preassigned','during issue','uploaded PDF']){
+  test('deleting invoice keeps customer numbers and export history · '+source,{skip:!sqlite},async t=>{
+    const {run,buyer}=await fixture(t);
+    const {order:o}=await run('saveBooking',{...buyer,advanceLines:[{mode:'Cash',amount:1000}]});
+    const get=()=>run('getOrderDetail',o.orderId);
+    const options={invoiceNumber:'490',invoiceDate:buyer.invoiceDate,plateNumber:'123',serialNumber:'0123'};
+    if(source==='preassigned')await run('assignPlate',{...o,plateNumber:'123'});
+    if(source==='uploaded PDF'){
+      const doc=await require('pdf-lib').PDFDocument.create();doc.addPage();
+      await run('importInvoice',{...o,...options,total:152250,base64:Buffer.from(await doc.save()).toString('base64')});
+    }else await run('generateInvoice',o.orderId,options);
+    const before=await get(),registry=await run('getRegistries');
+    const plateId=registry.plateNumbers[0].NumberId;
+    await run('exportPlateBatch',[plateId]);
+    await run('deleteInvoice',o.orderId,before.invoice.InvoiceId,'490',o.customerId);
+    const after=await get(),saved=await run('getRegistries');
+    assert.equal(after.invoice,null);
+    assert.equal(after.documents.length,0);
+    assert.equal(after.order.totalPaid,1000);
+    assert.equal(after.order.plateNumber,before.order.plateNumber);
+    assert.equal(after.order.serialNumber,'0123');
+    assert.equal(saved.plateNumbers[0].NumberId,plateId);
+    assert.equal(saved.serialNumbers[0].NumberId,registry.serialNumbers[0].NumberId);
+    assert.deepEqual(await run('exportPlateBatch',[plateId]),[]);
+    const other=(await run('saveBooking',{...buyer,customerName:'Other'})).order;
+    await assert.rejects(run('assignPlate',{...other,plateNumber:'123'}),/already/);
+    const replacement=await run('generateInvoice',o.orderId,{invoiceNumber:'490',invoiceDate:buyer.invoiceDate});
+    assert.equal(replacement.order.plateNumber,before.order.plateNumber);
+    assert.equal(replacement.order.serialNumber,'0123');
+    await run('deleteInvoice',o.orderId,replacement.invoice.InvoiceId,'490',o.customerId);
+    await run('changePlate',{numberId:plateId,action:'delete',customerId:o.customerId,invoiceId:''});
+    assert.equal((await get()).order.plateNumber,'');
+    assert.equal((await get()).order.serialNumber,'');
+  });
+}
+test('deleted standalone subsidy bill leaves a reserved, linkable plate and serial',{skip:!sqlite},async t=>{
+  const {run,settings,buyer}=await fixture(t);
+  await run('issueStandalone',{...buyer,billType:'subsidy',invoiceNumber:'480',plateNumber:'345',serialNumber:'0345',cgst:settings.cgst,sgst:settings.sgst,totalBill:settings.defaultTotalBill,hsn:settings.hsn});
+  const before=await run('getRegistries'),x=before.invoices[0];
+  await run('deleteInvoice',x.OrderId,x.InvoiceId,x.InvoiceNumber,'');
+  const next=await run('getRegistries'),free=(await run('getBootstrap')).freePlates[0];
+  assert.equal(next.invoices.length,0);
+  assert.equal(free.NumberId,before.plateNumbers[0].NumberId);
+  assert.equal(free.CustomerName,'');
+  assert.equal(next.serialNumbers[0].OrderId,free.OrderId);
+  const {order}=await run('saveBooking',buyer);
+  await assert.rejects(run('assignPlate',{...order,plateNumber:'345'}),/already/);
+  await run('assignPlate',{...order,numberId:free.NumberId,from:free.OrderId});
+  assert.equal((await run('getOrderDetail',order.orderId)).order.serialNumber,'0345');
+});

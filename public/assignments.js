@@ -8,7 +8,7 @@ async function editBookingAmount(){
     setModal(header('Amount Change Restricted',o.customerId+' · '+o.customerName)+`
       <div class="modal-body stack">
         <p>An invoice has already been generated for this customer. To change the booking amount, please delete the linked invoice first.</p>
-        <small>Deleting the invoice also removes its PDF and releases any assigned plate number and S/N.</small>
+        <small>Deleting the invoice removes its PDF. Plate No. and S/N stay assigned to this customer until you remove them separately.</small>
         <button type="button" class="btn btn-primary" onclick="closeModal()">Close</button>
       </div>`);
     return;

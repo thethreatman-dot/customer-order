@@ -64,7 +64,12 @@ async function run(name, ...args) {
   else if(['assignPlate','unlinkPlate','importInvoice'].includes(name))actionPassword=await confirmAction(name,true,args.pop());
   else if(name==='changeInvoiceLink')actionPassword=await confirmAction(args[0].action+'Invoice',true,args.pop());
   else if(name==='attachInvoiceCustomer')actionPassword=await confirmAction(name,true,'Create this customer and link the saved subsidy invoice?');
-  else if(name==='deleteInvoice')actionPassword=await confirmAction(name,true,'Permanently delete invoice '+args[2]+' and its PDF? Any plate and S/N will be released. '+(args[3]?'Payments and delivery details stay.':'The standalone buyer and bill details will also be removed.'));
+  else if(name==='deleteInvoice'){
+    const effect=args[3]?
+      'Plate No. and S/N will stay assigned to this customer. Payments and delivery details stay unchanged.':
+      'Any Plate No. and S/N will stay reserved in Reports → Unlinked. Standalone buyer and bill details will be removed.';
+    actionPassword=await confirmAction(name,true,`Permanently delete invoice ${args[2]} and its PDF? ${effect} Deleting an invoice never deletes a plate. To remove a plate and its S/N, use Reports → Plate No. → Delete separately.`);
+  }
   else if(name==='changePlate'){
     const p=args[0];
     if(p.action==='delete')actionPassword=args.pop();
@@ -961,7 +966,7 @@ async function removeInvoice(button){
   const {order,id,number,customer}=button.dataset;
   await run('deleteInvoice',order,id,number,customer);
   await refreshApp();
-  toast('Invoice deleted. You can issue a replacement.');
+  toast('Invoice deleted. Plate No. and S/N were not deleted.');
 }
 function backupButton(){
   return `<button class="link backup" onclick="downloadBackup(this)">${icon('download')}Download customers PDF</button>`;
@@ -1550,10 +1555,11 @@ function renderReportRows(){
     const free=x.type==='Unlinked';
     const action=free?'choosePlateCustomer':invoice||!x.CustomerId?'printInvoice':'openOrder';
     const target=free?r.plateNumbers.find(p=>p.OrderId===x.OrderId)?.NumberId:x.OrderId;
-    return `<div class="registry-entry"><button class="item" onclick="${action}('${esc(target)}')">
+    const serialOnly=free&&!target;
+    return `<div class="registry-entry"><button class="item" ${serialOnly?'disabled':`onclick="${action}('${esc(target)}')"`}>
       ${icon(invoice?'receipt_long':'tag')}
       <span><code>${esc(x[key])}</code><small class="ellipsis">${esc(x.type)}${x.CustomerId?' · '+esc(x.CustomerId):''}${x.CustomerName?' · '+esc(x.CustomerName):''}</small></span>
-      ${invoice ? '' : free?'<small class="positive">Link customer</small>':plate && x.Status === 'Assigned' ?
+      ${invoice||serialOnly ? '' : free?'<small class="positive">Link customer</small>':plate && x.Status === 'Assigned' ?
         `<small class="${downloaded(x)?'':'positive'}">${downloaded(x)?'Downloaded':'New'}</small>` :
         `<small>${esc(x.Source)}</small>`}
     </button>${invoice?invoiceActions(x,true):plate&&x.Status==='Assigned'&&linked?.Source!=='Uploaded PDF'?reportMenu('plate '+x.PlateNumber,`
