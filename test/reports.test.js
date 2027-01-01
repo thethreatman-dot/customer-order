@@ -144,3 +144,24 @@ test('reports use numeric invoice and plate ordering without changing source row
   assert.equal(ids(data.plateNumbers),'012');
   assert.equal(ids(data.invoices),'012');
 });
+
+test('generated and legacy invoices show an amount warning before password or edits',async()=>{
+  let modal='',requests=0;
+  const ctx={state:{},issued:o=>!!(o.invoiceIssued||o.invoiceNumber),header:title=>title,
+    setModal:html=>{modal=html;},run:async()=>{requests++;throw Error('password requested');}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../public/assignments.js'),'utf8'),ctx);
+  for(const invoice of [{Source:'Delivery'},null]){
+    modal='';
+    ctx.state.selected={order:{invoiceNumber:'470'},invoice};
+    await ctx.editBookingAmount();
+    assert.match(modal,/Amount Change Restricted/);
+    assert.match(modal,/delete the linked invoice first/);
+    assert.match(modal,/closeModal/);
+    assert.equal(requests,0);
+  }
+  for(const invoice of [null,{Source:'Uploaded PDF'}]){
+    ctx.state.selected={order:{invoiceIssued:!!invoice},invoice};
+    await assert.rejects(ctx.editBookingAmount(),/password requested/);
+  }
+  assert.equal(requests,2);
+});

@@ -367,10 +367,10 @@ function renderProfile() {
         <section class="card finance breakdown">
           <div class="pair"><div><small>Balance Due</small><strong class="negative">${money(t.balanceDue)}</strong></div>
           <div><small>Total Bill</small><strong>${money(o.totalBill)}</strong></div></div>
-          ${!issued(o)||d.invoice?.Source==='Uploaded PDF'?`<div class="row">
-            <small>${d.invoice?'Uploaded invoice · '+money(d.invoice.TotalBill):'This booking only'}</small>
+          <div class="row">
+            <small>${d.invoice?.Source==='Uploaded PDF'?'Uploaded invoice · '+money(d.invoice.TotalBill):issued(o)?'Invoice issued':'This booking only'}</small>
             <button class="link" onclick="editBookingAmount()">${icon('edit')} Change amount</button>
-          </div>`:''}
+          </div>
           <div class="payment-progress">
           <progress max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Payment progress"></progress>
           <div class="row"><small class="positive">${money(t.totalPaid)} paid (${percent}%)</small><small>${count} payment${count===1?'':'s'}</small></div>
